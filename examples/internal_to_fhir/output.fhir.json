@@ -1,0 +1,310 @@
+{
+  "resourceType": "Bundle",
+  "id": "example-bundle",
+  "type": "transaction",
+  "entry": [
+    {
+      "resource": {
+        "resourceType": "Flag",
+        "meta": {
+          "profile": [
+            "https://fhir.nhs.uk/England/StructureDefinition/England-PatientFlag"
+          ]
+        },
+        "status": "active",
+        "category": [
+          {
+            "coding": [
+              {
+                "system": "https://fhir.nhs.uk/England/CodeSystem/PatientFlagCategory",
+                "code": "NRAF",
+                "display": "National Reasonable Adjustments Flag"
+              }
+            ]
+          }
+        ],
+        "code": {
+          "coding": [
+            {
+              "system": "https://fhir.nhs.uk/England/CodeSystem/PatientFlagCategory",
+              "code": "NRAF",
+              "display": "National Reasonable Adjustments Flag"
+            }
+          ]
+        },
+        "subject": {
+          "reference": "https://api.service.nhs.uk/personal-demographics/FHIR/R4/Patient/9449306753"
+        },
+        "extension": [
+          {
+            "url": "https://fhir.nhs.uk/England/StructureDefinition/Extension-FlagNotes",
+            "valueAnnotation": {
+              "text": "Patient prefers written communication; allow extra appointment time.",
+              "authorString": "Dr A. Smith"
+            }
+          }
+        ],
+        "contained": [
+          {
+            "resourceType": "Provenance",
+            "target": [
+              {
+                "reference": "#"
+              }
+            ],
+            "activity": {
+              "coding": [
+                {
+                  "system": "http://terminology.hl7.org/CodeSystem/v3-DataOperation",
+                  "code": "CREATE",
+                  "display": "create"
+                }
+              ]
+            },
+            "agent": [
+              {
+                "who": {
+                  "display": "Dr A. Smith"
+                },
+                "onBehalfOf": {
+                  "display": "Test Practice (A20047)"
+                }
+              }
+            ],
+            "recorded": "2026-06-06T09:30:00+00:00"
+          }
+        ]
+      }
+    },
+    {
+      "resource": {
+        "resourceType": "Flag",
+        "meta": {
+          "profile": [
+            "https://fhir.nhs.uk/England/StructureDefinition/England-Flag-PatientFlag-Adjustment"
+          ]
+        },
+        "status": "active",
+        "category": [
+          {
+            "coding": [
+              {
+                "system": "https://fhir.nhs.uk/England/CodeSystem/RA-AdjustmentCategory",
+                "code": "001",
+                "display": "Communication support"
+              }
+            ]
+          },
+          {
+            "coding": [
+              {
+                "system": "https://fhir.nhs.uk/England/CodeSystem/PatientFlagCategory",
+                "code": "NRAF",
+                "display": "National Reasonable Adjustments Flag"
+              }
+            ]
+          }
+        ],
+        "code": {
+          "coding": [
+            {
+              "system": "https://snomed.info/sct",
+              "code": "520491000000109",
+              "display": "Preferred method of communication: written"
+            }
+          ]
+        },
+        "subject": {
+          "reference": "https://api.service.nhs.uk/personal-demographics/FHIR/R4/Patient/9449306753"
+        },
+        "extension": [
+          {
+            "url": "https://fhir.nhs.uk/England/StructureDefinition/Extension-FlagNotes",
+            "valueAnnotation": {
+              "text": "Provide letters in large print, minimum 16pt.",
+              "authorString": "Dr A. Smith"
+            }
+          }
+        ],
+        "contained": [
+          {
+            "resourceType": "Provenance",
+            "target": [
+              {
+                "reference": "#"
+              }
+            ],
+            "activity": {
+              "coding": [
+                {
+                  "system": "http://terminology.hl7.org/CodeSystem/v3-DataOperation",
+                  "code": "CREATE",
+                  "display": "create"
+                }
+              ]
+            },
+            "agent": [
+              {
+                "who": {
+                  "display": "Dr A. Smith"
+                },
+                "onBehalfOf": {
+                  "display": "Test Practice (A20047)"
+                }
+              }
+            ],
+            "recorded": "2026-06-06T09:30:00+00:00"
+          }
+        ]
+      }
+    },
+    {
+      "resource": {
+        "resourceType": "Condition",
+        "meta": {
+          "profile": [
+            "https://fhir.nhs.uk/England/StructureDefinition/England-Condition-Flag"
+          ]
+        },
+        "clinicalStatus": {
+          "coding": [
+            {
+              "system": "http://terminology.hl7.org/CodeSystem/condition-clinical",
+              "code": "active"
+            }
+          ]
+        },
+        "category": [
+          {
+            "coding": [
+              {
+                "system": "https://fhir.nhs.uk/England/CodeSystem/PatientFlagCategory",
+                "code": "NRAF",
+                "display": "National Reasonable Adjustments Flag"
+              }
+            ]
+          }
+        ],
+        "code": {
+          "coding": [
+            {
+              "system": "https://fhir.nhs.uk/England/CodeSystem/RA-ConditionCode",
+              "code": "6",
+              "display": "Memory"
+            }
+          ]
+        },
+        "subject": {
+          "reference": "https://api.service.nhs.uk/personal-demographics/FHIR/R4/Patient/9449306753"
+        },
+        "note": [
+          {
+            "text": "Patient benefits from written reminders of appointment details.",
+            "authorString": "Dr A. Smith"
+          }
+        ],
+        "contained": [
+          {
+            "resourceType": "Provenance",
+            "target": [
+              {
+                "reference": "#"
+              }
+            ],
+            "activity": {
+              "coding": [
+                {
+                  "system": "http://terminology.hl7.org/CodeSystem/v3-DataOperation",
+                  "code": "CREATE",
+                  "display": "create"
+                }
+              ]
+            },
+            "agent": [
+              {
+                "who": {
+                  "display": "Dr A. Smith"
+                },
+                "onBehalfOf": {
+                  "display": "Test Practice (A20047)"
+                }
+              }
+            ],
+            "recorded": "2026-06-06T09:30:00+00:00"
+          }
+        ]
+      }
+    },
+    {
+      "resource": {
+        "resourceType": "Condition",
+        "meta": {
+          "profile": [
+            "https://fhir.nhs.uk/England/StructureDefinition/England-Condition-Flag"
+          ]
+        },
+        "clinicalStatus": {
+          "coding": [
+            {
+              "system": "http://terminology.hl7.org/CodeSystem/condition-clinical",
+              "code": "active"
+            }
+          ]
+        },
+        "category": [
+          {
+            "coding": [
+              {
+                "system": "https://fhir.nhs.uk/England/CodeSystem/PatientFlagCategory",
+                "code": "NRAF",
+                "display": "National Reasonable Adjustments Flag"
+              }
+            ]
+          }
+        ],
+        "code": {
+          "coding": [
+            {
+              "system": "https://snomed.info/sct",
+              "code": "2395124124",
+              "display": "Some snomed condition"
+            }
+          ]
+        },
+        "subject": {
+          "reference": "https://api.service.nhs.uk/personal-demographics/FHIR/R4/Patient/9449306753"
+        },
+        "contained": [
+          {
+            "resourceType": "Provenance",
+            "target": [
+              {
+                "reference": "#"
+              }
+            ],
+            "activity": {
+              "coding": [
+                {
+                  "system": "http://terminology.hl7.org/CodeSystem/v3-DataOperation",
+                  "code": "CREATE",
+                  "display": "create"
+                }
+              ]
+            },
+            "agent": [
+              {
+                "who": {
+                  "display": "Dr A. Smith"
+                },
+                "onBehalfOf": {
+                  "display": "Test Practice (A20047)"
+                }
+              }
+            ],
+            "recorded": "2026-06-06T09:30:00+00:00"
+          }
+        ]
+      }
+    }
+  ]
+}

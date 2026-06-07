@@ -1,0 +1,336 @@
+{
+  "resourceType": "Bundle",
+  "id": "12345678-1234-5678-1234-567812345678",
+  "meta": {
+    "lastUpdated": "2026-01-01T01:01:01.000001Z"
+  },
+  "type": "searchset",
+  "total": 4,
+  "link": [
+    {
+      "relation": "self",
+      "url": "https://api.service.nhs.uk/patient-flags-api/FHIR/R4/PatientFlag?code=NRAF&patient=9449306753"
+    }
+  ],
+  "entry": [
+    {
+      "resource": {
+        "resourceType": "Condition",
+        "meta": {
+          "lastUpdated": "2026-01-01T01:01:01.000001Z"
+        },
+        "contained": [
+          {
+            "resourceType": "Provenance",
+            "target": [
+              {
+                "reference": "#"
+              }
+            ],
+            "recorded": "2024-01-01T11:00:00+00:00",
+            "activity": {
+              "coding": [
+                {
+                  "system": "http://terminology.hl7.org/CodeSystem/v3-DataOperation",
+                  "code": "CREATE",
+                  "display": "create"
+                }
+              ]
+            },
+            "agent": [
+              {
+                "who": {
+                  "display": "Dr. Someone"
+                },
+                "onBehalfOf": {
+                  "display": "Some GP Surgery"
+                }
+              }
+            ]
+          }
+        ],
+        "id": "12345678-1234-5678-1234-567812345678",
+        "category": [
+          {
+            "coding": [
+              {
+                "system": "https://fhir.nhs.uk/England/CodeSystem/PatientFlagCategory",
+                "code": "NRAF",
+                "display": "National Reasonable Adjustments Flag"
+              }
+            ]
+          }
+        ],
+        "subject": {
+          "reference": "https://api.service.nhs.uk/personal-demographics/FHIR/R4/Patient/9449306753"
+        },
+        "note": [
+          {
+            "text": "This is a note about the Impairment",
+            "authorString": "authorString"
+          }
+        ],
+        "clinicalStatus": {
+          "coding": [
+            {
+              "system": "http://terminology.hl7.org/CodeSystem/condition-clinical",
+              "code": "active"
+            }
+          ]
+        },
+        "code": {
+          "coding": [
+            {
+              "system": "https://fhir.nhs.uk/England/CodeSystem/RA-ConditionCode",
+              "code": "7",
+              "display": "Mental health"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "resource": {
+        "resourceType": "Flag",
+        "id": "12345678-1234-5678-1234-567812345678",
+        "status": "active",
+        "meta": {
+          "lastUpdated": "2026-01-01T01:01:01.000001Z"
+        },
+        "contained": [
+          {
+            "resourceType": "Provenance",
+            "target": [
+              {
+                "reference": "#"
+              }
+            ],
+            "recorded": "2024-01-01T11:00:00+00:00",
+            "activity": {
+              "coding": [
+                {
+                  "system": "http://terminology.hl7.org/CodeSystem/v3-DataOperation",
+                  "code": "CREATE",
+                  "display": "create"
+                }
+              ]
+            },
+            "agent": [
+              {
+                "who": {
+                  "display": "Dr. Someone"
+                },
+                "onBehalfOf": {
+                  "display": "Some GP Surgery"
+                }
+              }
+            ]
+          }
+        ],
+        "category": [
+          {
+            "coding": [
+              {
+                "code": "003",
+                "display": "Requires specific contact method",
+                "system": "https://fhir.nhs.uk/England/CodeSystem/RA-AdjustmentCategory"
+              }
+            ]
+          },
+          {
+            "coding": [
+              {
+                "system": "https://fhir.nhs.uk/England/CodeSystem/PatientFlagCategory",
+                "code": "NRAF",
+                "display": "National Reasonable Adjustments Flag"
+              }
+            ]
+          }
+        ],
+        "code": {
+          "coding": [
+            {
+              "system": "https://snomed.info/sct",
+              "code": "719561001",
+              "display": "Requires contact via carer"
+            }
+          ]
+        },
+        "subject": {
+          "reference": "https://api.service.nhs.uk/personal-demographics/FHIR/R4/Patient/9449306753"
+        },
+        "extension": [
+          {
+            "url": "https://fhir.nhs.uk/England/StructureDefinition/Extension-FlagNotes",
+            "valueAnnotation": {
+              "text": "A note about the adjustment",
+              "authorString": "authorString"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "resource": {
+        "resourceType": "Flag",
+        "id": "12345678-1234-5678-1234-567812345678",
+        "meta": {
+          "lastUpdated": "2026-01-01T01:01:01.000001Z"
+        },
+        "status": "active",
+        "category": [
+          {
+            "coding": [
+              {
+                "system": "https://fhir.nhs.uk/England/CodeSystem/PatientFlagCategory",
+                "code": "NRAF",
+                "display": "National Reasonable Adjustments Flag"
+              }
+            ]
+          }
+        ],
+        "code": {
+          "coding": [
+            {
+              "system": "https://fhir.nhs.uk/England/CodeSystem/PatientFlagCategory",
+              "code": "NRAF",
+              "display": "National Reasonable Adjustments Flag"
+            }
+          ]
+        },
+        "subject": {
+          "reference": "https://api.service.nhs.uk/personal-demographics/FHIR/R4/Patient/9449306753"
+        },
+        "contained": [
+          {
+            "resourceType": "Provenance",
+            "target": [
+              {
+                "reference": "#"
+              }
+            ],
+            "recorded": "2024-01-01T11:00:00+00:00",
+            "activity": {
+              "coding": [
+                {
+                  "system": "http://terminology.hl7.org/CodeSystem/v3-DataOperation",
+                  "code": "CREATE",
+                  "display": "create"
+                }
+              ]
+            },
+            "agent": [
+              {
+                "who": {
+                  "display": "Dr. Someone"
+                },
+                "onBehalfOf": {
+                  "display": "Some GP Surgery"
+                }
+              }
+            ]
+          }
+        ],
+        "extension": [
+          {
+            "url": "http://hl7.org/fhir/StructureDefinition/flag-detail",
+            "valueReference": {
+              "reference": "12345678-1234-5678-1234-567812345678",
+              "type": "Adjustment"
+            }
+          },
+          {
+            "url": "http://hl7.org/fhir/StructureDefinition/flag-detail",
+            "valueReference": {
+              "reference": "12345678-1234-5678-1234-567812345678",
+              "type": "Condition"
+            }
+          },
+          {
+            "url": "http://hl7.org/fhir/StructureDefinition/flag-detail",
+            "valueReference": {
+              "reference": "12345678-1234-5678-1234-567812345678",
+              "type": "Impairment"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "resource": {
+        "resourceType": "Condition",
+        "id": "12345678-1234-5678-1234-567812345678",
+        "meta": {
+          "lastUpdated": "2026-01-01T01:01:01.000001Z"
+        },
+        "contained": [
+          {
+            "resourceType": "Provenance",
+            "target": [
+              {
+                "reference": "#"
+              }
+            ],
+            "recorded": "2024-01-01T11:00:00+00:00",
+            "activity": {
+              "coding": [
+                {
+                  "system": "http://terminology.hl7.org/CodeSystem/v3-DataOperation",
+                  "code": "CREATE",
+                  "display": "create"
+                }
+              ]
+            },
+            "agent": [
+              {
+                "who": {
+                  "display": "Dr. Someone"
+                },
+                "onBehalfOf": {
+                  "display": "Some GP Surgery"
+                }
+              }
+            ]
+          }
+        ],
+        "clinicalStatus": {
+          "coding": [
+            {
+              "system": "http://terminology.hl7.org/CodeSystem/condition-clinical",
+              "code": "active"
+            }
+          ]
+        },
+        "subject": {
+          "reference": "https://api.service.nhs.uk/personal-demographics/FHIR/R4/Patient/9449306753"
+        },
+        "category": [
+          {
+            "coding": [
+              {
+                "system": "https://fhir.nhs.uk/England/CodeSystem/PatientFlagCategory",
+                "code": "NRAF",
+                "display": "National Reasonable Adjustments Flag"
+              }
+            ]
+          }
+        ],
+        "note": [
+          {
+            "text": "This is a note about the Underlying Condition",
+            "authorString": "authorString"
+          }
+        ],
+        "code": {
+          "coding": [
+            {
+              "system": "https://snomed.info/sct",
+              "code": "new-code",
+              "display": "some snomed condition"
+            }
+          ]
+        }
+      }
+    }
+  ]
+}

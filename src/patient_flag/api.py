@@ -1,0 +1,148 @@
+"""Local HTTP service for testing the Reasonable Adjustment Flag read POC.
+
+Run it locally and exercise the whole chain (sandbox call -> FHIR Bundle ->
+internal JSON) from a browser, curl or Postman::
+
+    ra-flag-api                 # or: python -m patient_flag.api
+    # then open http://127.0.0.1:8000/docs  (Swagger UI)
+
+Endpoints:
+    GET /healthz                    liveness probe
+    GET /patient-flag/{nhs_number}  internal RA-flag JSON for a patient
+
+It is a deliberately simple, stateless HTTP shape, so the local test harness
+doubles as a reference for a production service. The authentication seam still
+lives in ``client.py``; this layer is unchanged by that future work.
+
+Error handling deliberately does NOT echo upstream detail (which may contain
+patient-identifiable data) to the caller: failures map to generic messages plus a
+status code, and detail is logged server-side only. Any production implementation
+should preserve this rule.
+"""
+
+from __future__ import annotations
+
+import logging
+import re
+
+import requests
+from fastapi import FastAPI, HTTPException
+
+from .client import PatientFlagsClient
+from .codes import KNOWN_FLAG_CODES, NRAF_CODE
+from .config import INT_BASE_URL, PROD_BASE_URL, SANDBOX_BASE_URL
+from .fhir_to_internal import fhir_bundle_to_internal
+from .models import InternalRecord
+from .nhs import is_valid_nhs_number
+
+logger = logging.getLogger("patient_flag.api")
+
+_NHS_NUMBER_RE = re.compile(r"\b\d{10}\b")
+
+
+def _environment_label(base_url: str) -> str:
+    if base_url.startswith(SANDBOX_BASE_URL.split("/patient-flags-api")[0]):
+        return "sandbox"
+    if base_url.startswith(INT_BASE_URL.split("/patient-flags-api")[0]):
+        return "integration"
+    if base_url.startswith(PROD_BASE_URL.split("/patient-flags-api")[0]):
+        return "production"
+    return "other"
+
+
+class NhsNumberRedactingFilter(logging.Filter):
+    """Redact 10-digit NHS numbers from log records (e.g. uvicorn access logs)."""
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        if isinstance(record.args, tuple):
+            record.args = tuple(
+                _NHS_NUMBER_RE.sub("[REDACTED]", a) if isinstance(a, str) else a
+                for a in record.args
+            )
+        elif isinstance(record.args, dict):
+            record.args = {
+                k: _NHS_NUMBER_RE.sub("[REDACTED]", v) if isinstance(v, str) else v
+                for k, v in record.args.items()
+            }
+        if isinstance(record.msg, str):
+            record.msg = _NHS_NUMBER_RE.sub("[REDACTED]", record.msg)
+        return True
+
+
+app = FastAPI(
+    title="Reasonable Adjustment Flag — read POC",
+    description=(
+        "Local test harness for reading a patient's Reasonable Adjustment "
+        "Flag from the NHS England Patient Flags Service (FHIR R4) sandbox and "
+        "returning the internal representation."
+    ),
+    version="0.1.0",
+)
+
+# A single shared client is fine; it is stateless and thread-safe for reads.
+_client = PatientFlagsClient()
+
+# Attach the NHS-number redaction filter at import time, so it applies however the
+# ASGI app is served (uvicorn, gunicorn, etc.), not only via run() below.
+logging.getLogger("uvicorn.access").addFilter(NhsNumberRedactingFilter())
+
+
+@app.get("/healthz", tags=["ops"])
+def healthz() -> dict:
+    """Liveness probe; reports the upstream environment label (not the full URL)."""
+    return {"status": "ok", "environment": _environment_label(_client.base_url)}
+
+
+@app.get("/patient-flag/{nhs_number}", tags=["patient-flag"])
+def get_patient_flag(nhs_number: str, code: str = NRAF_CODE) -> InternalRecord:
+    """Return the internal Reasonable Adjustment Flag record for a patient.
+
+    :param nhs_number: 10-digit NHS number (sandbox test patient, e.g. 9449306753).
+    :param code: flag category code; defaults to NRAF (Reasonable Adjustment).
+    """
+    if not is_valid_nhs_number(nhs_number):
+        raise HTTPException(
+            status_code=422, detail="nhs_number must be a valid 10-digit NHS number"
+        )
+    if code not in KNOWN_FLAG_CODES:
+        raise HTTPException(
+            status_code=422,
+            detail=f"code must be one of {sorted(KNOWN_FLAG_CODES)}",
+        )
+
+    try:
+        bundle = _client.get_patient_flags(nhs_number, code=code)
+    except requests.HTTPError as exc:  # upstream returned a non-2xx
+        status = exc.response.status_code if exc.response is not None else "unknown"
+        # Log status only; never the body (it can contain patient-identifiable data).
+        logger.warning("Upstream patient-flags request failed with status %s", status)
+        raise HTTPException(
+            status_code=502, detail="upstream patient-flags request failed"
+        ) from exc
+    except requests.RequestException as exc:  # network/timeout
+        # Log the exception type only; the str(exc) embeds the URL + NHS number.
+        logger.warning("Upstream patient-flags request error: %s", type(exc).__name__)
+        raise HTTPException(
+            status_code=504, detail="upstream patient-flags request timed out or was unreachable"
+        ) from exc
+
+    if bundle.get("resourceType") == "OperationOutcome":
+        logger.warning("Upstream returned an OperationOutcome for a patient-flags read")
+        raise HTTPException(status_code=502, detail="upstream patient-flags request failed")
+
+    return fhir_bundle_to_internal(bundle)
+
+
+def run() -> None:
+    """Entry point for the ``ra-flag-api`` console script.
+
+    The NHS-number access-log redaction filter is attached at import time (above),
+    so it applies regardless of how the ASGI app is served.
+    """
+    import uvicorn
+
+    uvicorn.run(app, host="127.0.0.1", port=8000)
+
+
+if __name__ == "__main__":
+    run()

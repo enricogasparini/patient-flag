@@ -1,0 +1,77 @@
+{
+  "nhsNumber": "9449306753",
+  "flag": {
+    "present": true,
+    "flagId": "40ae1d57-746f-4188-a681-17b3bb6b69dd",
+    "status": "active",
+    "category": "NRAF",
+    "categoryDisplay": "National Reasonable Adjustments Flag",
+    "lastUpdated": "2025-01-01T01:10:10+00:00",
+    "notes": [
+      {
+        "text": "A unicode Ǝ string ñ",
+        "author": "authorString"
+      }
+    ],
+    "provenance": {
+      "recorded": "2018-07-24T10:05:33+00:00",
+      "recordedBy": "Some user",
+      "organisation": "Some Org",
+      "activity": "CREATE"
+    }
+  },
+  "adjustments": [
+    {
+      "id": "0630ada4-7e35-49b5-af7b-926a3a937820",
+      "status": "active",
+      "categoryCode": "001",
+      "categoryDisplay": "Communication support",
+      "code": {
+        "system": "https://snomed.info/sct",
+        "code": "520491000000109",
+        "display": "Preferred method of communication: written"
+      },
+      "notes": [],
+      "provenance": {
+        "recorded": "2018-07-24T10:05:33+00:00",
+        "recordedBy": "Some user",
+        "organisation": "Some Org",
+        "activity": "CREATE"
+      }
+    }
+  ],
+  "impairments": [
+    {
+      "id": "a6546ed0-3c1c-4e86-8ee4-8c55d2d2fce7",
+      "code": {
+        "system": "https://fhir.nhs.uk/England/CodeSystem/RA-ConditionCode",
+        "code": "6",
+        "display": "Memory"
+      },
+      "notes": [],
+      "provenance": {
+        "recorded": "2018-07-24T10:05:33+00:00",
+        "recordedBy": "Some user",
+        "organisation": "Some Org",
+        "activity": "CREATE"
+      }
+    }
+  ],
+  "conditions": [
+    {
+      "id": "3cb5ed19-619f-4b42-bd09-daa69adc459b",
+      "code": {
+        "system": "https://snomed.info/sct",
+        "code": "2395124124",
+        "display": "Some snomed condition"
+      },
+      "notes": [],
+      "provenance": {
+        "recorded": "2018-07-24T10:05:33+00:00",
+        "recordedBy": "Some user",
+        "organisation": "Some Org",
+        "activity": "CREATE"
+      }
+    }
+  ]
+}

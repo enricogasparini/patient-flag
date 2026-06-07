@@ -1,0 +1,325 @@
+{
+    "resourceType": "Bundle",
+    "id": "3d4623fa-c402-43d6-a041-0eeeb92cac46",
+    "meta": {
+        "lastUpdated": "2025-01-01T01:10:10+00:00"
+    },
+    "type": "searchset",
+    "total": 4,
+    "link": [
+        {
+            "relation": "self",
+            "url": "https://api.service.nhs.uk/patient-flags-api/FHIR/R4/PatientFlag?code=NRAF&patient=9449306753"
+        }
+    ],
+    "entry": [
+        {
+            "resource": {
+                "resourceType": "Condition",
+                "id": "3cb5ed19-619f-4b42-bd09-daa69adc459b",
+                "meta": {
+                    "lastUpdated": "2025-01-01T01:10:10+00:00"
+                },
+                "contained": [
+                    {
+                        "resourceType": "Provenance",
+                        "target": [
+                            {
+                                "reference": "#"
+                            }
+                        ],
+                        "recorded": "2018-07-24T10:05:33+00:00",
+                        "activity": {
+                            "coding": [
+                                {
+                                    "system": "http://terminology.hl7.org/CodeSystem/v3-DataOperation",
+                                    "code": "CREATE",
+                                    "display": "create"
+                                }
+                            ]
+                        },
+                        "agent": [
+                            {
+                                "who": {
+                                    "display": "Some user"
+                                },
+                                "onBehalfOf": {
+                                    "display": "Some Org"
+                                }
+                            }
+                        ]
+                    }
+                ],
+                "clinicalStatus": {
+                    "coding": [
+                        {
+                            "system": "http://terminology.hl7.org/CodeSystem/condition-clinical",
+                            "code": "active"
+                        }
+                    ]
+                },
+                "subject": {
+                    "reference": "https://api.service.nhs.uk/personal-demographics/FHIR/R4/Patient/9449306753"
+                },
+                "category": [
+                    {
+                        "coding": [
+                            {
+                                "system": "https://fhir.nhs.uk/England/CodeSystem/PatientFlagCategory",
+                                "code": "NRAF",
+                                "display": "National Reasonable Adjustments Flag"
+                            }
+                        ]
+                    }
+                ],
+                "note": [],
+                "code": {
+                    "coding": [
+                        {
+                            "system": "https://snomed.info/sct",
+                            "code": "2395124124",
+                            "display": "Some snomed condition"
+                        }
+                    ]
+                }
+            }
+        },
+        {
+            "resource": {
+                "resourceType": "Condition",
+                "meta": {
+                    "lastUpdated": "2025-01-01T01:10:10+00:00"
+                },
+                "contained": [
+                    {
+                        "resourceType": "Provenance",
+                        "target": [
+                            {
+                                "reference": "#"
+                            }
+                        ],
+                        "recorded": "2018-07-24T10:05:33+00:00",
+                        "activity": {
+                            "coding": [
+                                {
+                                    "system": "http://terminology.hl7.org/CodeSystem/v3-DataOperation",
+                                    "code": "CREATE",
+                                    "display": "create"
+                                }
+                            ]
+                        },
+                        "agent": [
+                            {
+                                "who": {
+                                    "display": "Some user"
+                                },
+                                "onBehalfOf": {
+                                    "display": "Some Org"
+                                }
+                            }
+                        ]
+                    }
+                ],
+                "id": "a6546ed0-3c1c-4e86-8ee4-8c55d2d2fce7",
+                "category": [
+                    {
+                        "coding": [
+                            {
+                                "system": "https://fhir.nhs.uk/England/CodeSystem/PatientFlagCategory",
+                                "code": "NRAF",
+                                "display": "National Reasonable Adjustments Flag"
+                            }
+                        ]
+                    }
+                ],
+                "subject": {
+                    "reference": "https://api.service.nhs.uk/personal-demographics/FHIR/R4/Patient/9449306753"
+                },
+                "note": [],
+                "clinicalStatus": {
+                    "coding": [
+                        {
+                            "system": "http://terminology.hl7.org/CodeSystem/condition-clinical",
+                            "code": "active"
+                        }
+                    ]
+                },
+                "code": {
+                    "coding": [
+                        {
+                            "system": "https://fhir.nhs.uk/England/CodeSystem/RA-ConditionCode",
+                            "code": "6",
+                            "display": "Memory"
+                        }
+                    ]
+                }
+            }
+        },
+        {
+            "resource": {
+                "resourceType": "Flag",
+                "id": "40ae1d57-746f-4188-a681-17b3bb6b69dd",
+                "meta": {
+                    "lastUpdated": "2025-01-01T01:10:10+00:00"
+                },
+                "status": "active",
+                "category": [
+                    {
+                        "coding": [
+                            {
+                                "system": "https://fhir.nhs.uk/England/CodeSystem/PatientFlagCategory",
+                                "code": "NRAF",
+                                "display": "National Reasonable Adjustments Flag"
+                            }
+                        ]
+                    }
+                ],
+                "code": {
+                    "coding": [
+                        {
+                            "system": "https://fhir.nhs.uk/England/CodeSystem/PatientFlagCategory",
+                            "code": "NRAF",
+                            "display": "National Reasonable Adjustments Flag"
+                        }
+                    ]
+                },
+                "subject": {
+                    "reference": "https://api.service.nhs.uk/personal-demographics/FHIR/R4/Patient/9449306753"
+                },
+                "contained": [
+                    {
+                        "resourceType": "Provenance",
+                        "target": [
+                            {
+                                "reference": "#"
+                            }
+                        ],
+                        "recorded": "2018-07-24T10:05:33+00:00",
+                        "activity": {
+                            "coding": [
+                                {
+                                    "system": "http://terminology.hl7.org/CodeSystem/v3-DataOperation",
+                                    "code": "CREATE",
+                                    "display": "create"
+                                }
+                            ]
+                        },
+                        "agent": [
+                            {
+                                "who": {
+                                    "display": "Some user"
+                                },
+                                "onBehalfOf": {
+                                    "display": "Some Org"
+                                }
+                            }
+                        ]
+                    }
+                ],
+                "extension": [
+                    {
+                        "url": "http://hl7.org/fhir/StructureDefinition/flag-detail",
+                        "valueReference": {
+                            "reference": "urn:uuid:0630ada4-7e35-49b5-af7b-926a3a937820",
+                            "type": "Adjustment"
+                        }
+                    },
+                    {
+                        "url": "http://hl7.org/fhir/StructureDefinition/flag-detail",
+                        "valueReference": {
+                            "reference": "urn:uuid:3cb5ed19-619f-4b42-bd09-daa69adc459b",
+                            "type": "Condition"
+                        }
+                    },
+                    {
+                        "url": "http://hl7.org/fhir/StructureDefinition/flag-detail",
+                        "valueReference": {
+                            "reference": "urn:uuid:a6546ed0-3c1c-4e86-8ee4-8c55d2d2fce7",
+                            "type": "Impairment"
+                        }
+                    },
+                    {
+                        "url": "https://fhir.nhs.uk/England/StructureDefinition/Extension-FlagNotes",
+                        "valueAnnotation": {
+                            "text": "A unicode Ǝ string ñ",
+                            "authorString": "authorString"
+                        }
+                    }
+                ]
+            }
+        },
+        {
+            "resource": {
+                "resourceType": "Flag",
+                "id": "0630ada4-7e35-49b5-af7b-926a3a937820",
+                "status": "active",
+                "meta": {
+                    "lastUpdated": "2025-01-01T01:10:10+00:00"
+                },
+                "contained": [
+                    {
+                        "resourceType": "Provenance",
+                        "target": [
+                            {
+                                "reference": "#"
+                            }
+                        ],
+                        "recorded": "2018-07-24T10:05:33+00:00",
+                        "activity": {
+                            "coding": [
+                                {
+                                    "system": "http://terminology.hl7.org/CodeSystem/v3-DataOperation",
+                                    "code": "CREATE",
+                                    "display": "create"
+                                }
+                            ]
+                        },
+                        "agent": [
+                            {
+                                "who": {
+                                    "display": "Some user"
+                                },
+                                "onBehalfOf": {
+                                    "display": "Some Org"
+                                }
+                            }
+                        ]
+                    }
+                ],
+                "category": [
+                    {
+                        "coding": [
+                            {
+                                "code": "001",
+                                "display": "Communication support",
+                                "system": "https://fhir.nhs.uk/England/CodeSystem/RA-AdjustmentCategory"
+                            }
+                        ]
+                    },
+                    {
+                        "coding": [
+                            {
+                                "system": "https://fhir.nhs.uk/England/CodeSystem/PatientFlagCategory",
+                                "code": "NRAF",
+                                "display": "National Reasonable Adjustments Flag"
+                            }
+                        ]
+                    }
+                ],
+                "code": {
+                    "coding": [
+                        {
+                            "system": "https://snomed.info/sct",
+                            "code": "520491000000109",
+                            "display": "Preferred method of communication: written"
+                        }
+                    ]
+                },
+                "subject": {
+                    "reference": "https://api.service.nhs.uk/personal-demographics/FHIR/R4/Patient/9449306753"
+                },
+                "extension": []
+            }
+        }
+    ]
+}

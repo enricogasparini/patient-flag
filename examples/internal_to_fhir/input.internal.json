@@ -1,0 +1,57 @@
+{
+  "nhsNumber": "9449306753",
+  "flag": {
+    "notes": [
+      {
+        "text": "Patient prefers written communication; allow extra appointment time.",
+        "author": "Dr A. Smith"
+      }
+    ]
+  },
+  "adjustments": [
+    {
+      "categoryCode": "001",
+      "categoryDisplay": "Communication support",
+      "code": {
+        "system": "https://snomed.info/sct",
+        "code": "520491000000109",
+        "display": "Preferred method of communication: written"
+      },
+      "notes": [
+        {
+          "text": "Provide letters in large print, minimum 16pt.",
+          "author": "Dr A. Smith"
+        }
+      ]
+    }
+  ],
+  "impairments": [
+    {
+      "code": {
+        "system": "https://fhir.nhs.uk/England/CodeSystem/RA-ConditionCode",
+        "code": "6",
+        "display": "Memory"
+      },
+      "notes": [
+        {
+          "text": "Patient benefits from written reminders of appointment details.",
+          "author": "Dr A. Smith"
+        }
+      ]
+    }
+  ],
+  "conditions": [
+    {
+      "code": {
+        "system": "https://snomed.info/sct",
+        "code": "2395124124",
+        "display": "Some snomed condition"
+      }
+    }
+  ],
+  "provenance": {
+    "recordedBy": "Dr A. Smith",
+    "organisation": "Test Practice (A20047)",
+    "recorded": "2026-06-06T09:30:00+00:00"
+  }
+}

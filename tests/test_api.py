@@ -1,0 +1,130 @@
+"""Tests for the local HTTP test harness.
+
+The upstream client is mocked so these run fully offline and assert on the
+service's behaviour (validation, happy path, redacted error mapping).
+"""
+
+import json
+from pathlib import Path
+
+import requests
+from fastapi.testclient import TestClient
+
+from patient_flag import api
+
+FIXTURE = Path(__file__).parent / "fixtures" / "nraf_bundle.json"
+client = TestClient(api.app)
+
+
+def _http_error(status: int, body: dict) -> requests.HTTPError:
+    response = requests.Response()
+    response.status_code = status
+    response._content = json.dumps(body).encode()
+    return requests.HTTPError(response=response)
+
+
+def test_healthz_reports_environment_label():
+    resp = client.get("/healthz")
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["status"] == "ok"
+    assert body["environment"] == "sandbox"
+    # Must NOT disclose the full upstream URL.
+    assert "upstream" not in body
+
+
+def test_get_patient_flag_happy_path(monkeypatch):
+    bundle = json.loads(FIXTURE.read_text(encoding="utf-8"))
+    monkeypatch.setattr(api._client, "get_patient_flags", lambda *a, **k: bundle)
+
+    resp = client.get("/patient-flag/9449306753")
+
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["nhsNumber"] == "9449306753"
+    assert body["flag"]["present"] is True
+    assert len(body["adjustments"]) == 1
+
+
+def test_rejects_invalid_nhs_number():
+    resp = client.get("/patient-flag/123")
+    assert resp.status_code == 422
+
+
+def test_rejects_nhs_number_with_bad_check_digit():
+    # 10 digits but an invalid modulus-11 check digit.
+    resp = client.get("/patient-flag/9449306754")
+    assert resp.status_code == 422
+
+
+def test_rejects_unknown_code():
+    resp = client.get("/patient-flag/9449306753?code=BOGUS")
+    assert resp.status_code == 422
+
+
+def test_environment_label_mapping():
+    from patient_flag.config import INT_BASE_URL, PROD_BASE_URL
+
+    assert api._environment_label(INT_BASE_URL) == "integration"
+    assert api._environment_label(PROD_BASE_URL) == "production"
+    assert api._environment_label("https://example.test/foo") == "other"
+
+
+def test_operation_outcome_mapped_to_redacted_502(monkeypatch):
+    outcome = {"resourceType": "OperationOutcome", "issue": [{"severity": "error"}]}
+    monkeypatch.setattr(api._client, "get_patient_flags", lambda *a, **k: outcome)
+
+    resp = client.get("/patient-flag/9449306753")
+    assert resp.status_code == 502
+    # Upstream OperationOutcome must NOT be echoed to the caller.
+    assert resp.json()["detail"] == "upstream patient-flags request failed"
+
+
+def test_upstream_http_error_mapped_to_redacted_502(monkeypatch):
+    def _boom(*a, **k):
+        raise _http_error(500, {"resourceType": "OperationOutcome", "issue": []})
+
+    monkeypatch.setattr(api._client, "get_patient_flags", _boom)
+
+    resp = client.get("/patient-flag/9449306753")
+    assert resp.status_code == 502
+    assert resp.json()["detail"] == "upstream patient-flags request failed"
+
+
+def test_upstream_network_error_mapped_to_redacted_504(monkeypatch):
+    def _boom(*a, **k):
+        # The exception str embeds the URL + NHS number; must not leak to caller.
+        raise requests.ConnectionError("GET https://.../PatientFlag?patient=9449306753 failed")
+
+    monkeypatch.setattr(api._client, "get_patient_flags", _boom)
+
+    resp = client.get("/patient-flag/9449306753")
+    assert resp.status_code == 504
+    assert "9449306753" not in resp.json()["detail"]
+
+
+def test_access_log_filter_redacts_nhs_number_in_msg():
+    import logging
+
+    f = api.NhsNumberRedactingFilter()
+    record = logging.LogRecord(
+        "uvicorn.access", logging.INFO, "", 0,
+        'GET /patient-flag/9449306753 HTTP/1.1" 200', None, None,
+    )
+    assert f.filter(record) is True
+    assert "9449306753" not in record.getMessage()
+    assert "[REDACTED]" in record.getMessage()
+
+
+def test_access_log_filter_redacts_nhs_number_in_tuple_args():
+    # The real uvicorn access path passes the request line via record.args (a tuple).
+    import logging
+
+    f = api.NhsNumberRedactingFilter()
+    record = logging.LogRecord(
+        "uvicorn.access", logging.INFO, "", 0,
+        '%s - "%s" %d', ("127.0.0.1", "GET /patient-flag/9449306753 HTTP/1.1", 200), None,
+    )
+    assert f.filter(record) is True
+    assert "9449306753" not in record.getMessage()
+    assert "[REDACTED]" in record.getMessage()
