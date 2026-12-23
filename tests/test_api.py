@@ -158,3 +158,49 @@ def test_upstream_bundle_for_another_flag_type_mapped_to_502(monkeypatch):
     resp = client.get("/patient-flag/9449306753")
     assert resp.status_code == 502
     assert resp.json()["detail"] == "upstream patient-flags request failed"
+
+
+def _nraf_bundle_with(**indicator_fields) -> dict:
+    bundle = json.loads(FIXTURE.read_text(encoding="utf-8"))
+    indicator = next(
+        e["resource"]
+        for e in bundle["entry"]
+        if e["resource"]["resourceType"] == "Flag"
+        and e["resource"]["code"]["coding"][0]["code"] == "NRAF"
+    )
+    indicator.update(indicator_fields)
+    return bundle
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        None,
+        [],
+        ["x"],
+        "text",
+        {"resourceType": "Patient"},
+        {"resourceType": "Bundle", "entry": [None]},
+        {"resourceType": "Bundle", "link": [None]},
+        {"resourceType": "Bundle", "link": [{"relation": "self", "url": "http://[x"}]},
+        _nraf_bundle_with(id=123),
+        _nraf_bundle_with(id="\ud800"),
+    ],
+)
+def test_malformed_upstream_body_mapped_to_502(monkeypatch, body):
+    monkeypatch.setattr(api._client, "get_patient_flags", lambda *a, **k: body)
+    safe_client = TestClient(api.app, raise_server_exceptions=False)
+
+    resp = safe_client.get("/patient-flag/9449306753")
+
+    assert resp.status_code == 502
+    assert resp.json()["detail"] == "upstream patient-flags request failed"
+
+
+def test_passes_requested_code_to_converter(monkeypatch):
+    convert = MagicMock(return_value={"flag": {"present": True}})
+    bundle = {"resourceType": "Bundle"}
+    monkeypatch.setattr(api._client, "get_patient_flags", lambda *a, **k: bundle)
+    monkeypatch.setattr(api, "fhir_bundle_to_internal", convert)
+    client.get("/patient-flag/9449306753")
+    assert convert.call_args.kwargs == {"requested_code": "NRAF"}

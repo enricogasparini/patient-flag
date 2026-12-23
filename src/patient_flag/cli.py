@@ -29,6 +29,12 @@ def _fail(message: str) -> int:
     return 1
 
 
+def _to_json(data: object) -> str:
+    text = json.dumps(data, indent=2, ensure_ascii=False)
+    text.encode("utf-8")  # raises ValueError for text that cannot be printed
+    return text
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Reasonable Adjustment Flag read POC")
     parser.add_argument(
@@ -58,7 +64,10 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.from_file:
         with open(args.from_file, encoding="utf-8") as handle:
-            bundle = json.load(handle)
+            try:
+                bundle = json.load(handle)
+            except ValueError:
+                return _fail("the file is not valid JSON")
     elif args.nhs_number:
         client = PatientFlagsClient()
         # Never print the exception: its text embeds the URL and the NHS number.
@@ -76,22 +85,24 @@ def main(argv: list[str] | None = None) -> int:
     else:
         parser.error("provide an NHS number or --from-file")  # raises SystemExit
 
-    if bundle.get("resourceType") == "OperationOutcome":
-        print("API returned an OperationOutcome (error):", file=sys.stderr)
-        print(json.dumps(bundle, indent=2, ensure_ascii=False), file=sys.stderr)
-        return 1
+    if isinstance(bundle, dict) and bundle.get("resourceType") == "OperationOutcome":
+        # Never print the body: it can contain patient-identifiable data.
+        return _fail("got an OperationOutcome (an error) instead of a Bundle")
 
     try:
-        internal = fhir_bundle_to_internal(bundle)
+        internal = _to_json(fhir_bundle_to_internal(bundle, requested_code=args.code))
+        raw = _to_json(bundle)
     except UnsupportedFlagTypeError:
         return _fail("the Bundle is about another flag type; this converter reads NRAF only")
+    except ValueError:
+        return _fail("the input is not a readable FHIR Bundle")
 
     if args.raw:
         print("=== Raw FHIR Bundle ===")
-        print(json.dumps(bundle, indent=2, ensure_ascii=False))
+        print(raw)
         print("=== Internal JSON ===")
 
-    print(json.dumps(internal, indent=2, ensure_ascii=False))
+    print(internal)
     return 0
 
 

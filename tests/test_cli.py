@@ -125,3 +125,71 @@ def test_failed_call_prints_short_error_without_nhs_number(monkeypatch, capsys, 
     assert "9449306753" not in captured.err
     assert "https://" not in captured.err
     assert "Traceback" not in captured.err
+
+
+@pytest.mark.parametrize("raw", [[], ["--raw"]])
+def test_operation_outcome_body_is_never_printed(monkeypatch, capsys, raw):
+    outcome = {
+        "resourceType": "OperationOutcome",
+        "issue": [
+            {"diagnostics": "Patient 9449306753 at https://x.test/PatientFlag?patient=9449306753"}
+        ],
+    }
+    monkeypatch.setattr(cli.PatientFlagsClient, "get_patient_flags", lambda *a, **k: outcome)
+
+    assert cli.main(["9449306753", *raw]) == 1
+
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert len(captured.err.splitlines()) == 1
+    assert "9449306753" not in captured.err
+    assert "https://" not in captured.err
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        None,
+        [],
+        ["x"],
+        "text",
+        {"resourceType": "Patient"},
+        {"resourceType": "Bundle", "entry": [None]},
+        {"resourceType": "Bundle", "link": [None]},
+        {
+            "resourceType": "Bundle",
+            "link": [{"relation": "self", "url": "http://[9449306753/PatientFlag"}],
+        },
+        {"resourceType": "Bundle", "id": "\ud800"},
+    ],
+)
+def test_malformed_body_prints_one_line_error(monkeypatch, capsys, body):
+    monkeypatch.setattr(cli.PatientFlagsClient, "get_patient_flags", lambda *a, **k: body)
+
+    assert cli.main(["9449306753", "--raw"]) == 1
+
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert len(captured.err.splitlines()) == 1
+    assert "9449306753" not in captured.err
+
+
+@pytest.mark.parametrize("content", [b"{not json", b"", b"\xff\xfe\xff"])
+def test_from_file_with_invalid_json_prints_one_line_error(tmp_path, capsys, content):
+    path = tmp_path / "bad.json"
+    path.write_bytes(content)
+
+    assert cli.main(["--from-file", str(path)]) == 1
+
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert len(captured.err.splitlines()) == 1
+
+
+def test_passes_requested_code_to_converter(monkeypatch):
+    bundle = json.loads(FIXTURE.read_text(encoding="utf-8"))
+    convert = MagicMock(return_value={})
+    monkeypatch.setattr(cli.PatientFlagsClient, "get_patient_flags", lambda *a, **k: bundle)
+    monkeypatch.setattr(cli, "fhir_bundle_to_internal", convert)
+    cli.main(["9449306753"])
+    assert convert.call_args.kwargs == {"requested_code": "NRAF"}

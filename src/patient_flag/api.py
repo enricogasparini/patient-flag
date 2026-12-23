@@ -27,6 +27,7 @@ import re
 
 import requests
 from fastapi import FastAPI, HTTPException
+from pydantic import TypeAdapter
 
 from .client import PatientFlagsClient
 from .codes import NRAF_CODE
@@ -36,6 +37,10 @@ from .models import InternalRecord
 from .nhs import is_valid_nhs_number
 
 logger = logging.getLogger("patient_flag.api")
+
+# Checks a converted record before FastAPI does, so that a bad upstream value is
+# reported as an upstream failure (502) and not as a server error (500).
+_record_adapter = TypeAdapter(InternalRecord)
 
 _NHS_NUMBER_RE = re.compile(r"\b\d{10}\b")
 
@@ -126,14 +131,21 @@ def get_patient_flag(nhs_number: str, code: str = NRAF_CODE) -> InternalRecord:
             status_code=504, detail="upstream patient-flags request timed out or was unreachable"
         ) from exc
 
-    if bundle.get("resourceType") == "OperationOutcome":
+    if isinstance(bundle, dict) and bundle.get("resourceType") == "OperationOutcome":
         logger.warning("Upstream returned an OperationOutcome for a patient-flags read")
         raise HTTPException(status_code=502, detail="upstream patient-flags request failed")
 
     try:
-        return fhir_bundle_to_internal(bundle)
+        record = fhir_bundle_to_internal(bundle, requested_code=code)
+        _record_adapter.dump_json(_record_adapter.validate_python(record))
+        return record
     except UnsupportedFlagTypeError as exc:
         logger.warning("Upstream returned a Bundle for another flag type")
+        raise HTTPException(
+            status_code=502, detail="upstream patient-flags request failed"
+        ) from exc
+    except ValueError as exc:  # malformed Bundle; the message can hold its content
+        logger.warning("Upstream returned a malformed response body")
         raise HTTPException(
             status_code=502, detail="upstream patient-flags request failed"
         ) from exc

@@ -156,21 +156,57 @@ def _flag_detail_refs(flag: FHIRResource) -> dict[str, str | None]:
     return refs
 
 
+def _self_link_covers_nraf(link: FHIRResource) -> bool:
+    """True if a ``self`` link shows an NRAF search or an unfiltered one.
+
+    :raises ValueError: if the link does not show what the search asked for.
+    """
+    url = urlsplit(link["url"])
+    query = {k.lower(): v for k, v in parse_qs(url.query, keep_blank_values=True).items()}
+    if set(query.get("code", [NRAF_CODE])) != {NRAF_CODE}:
+        return False
+    if not url.path.endswith("/PatientFlag") or "patient" not in query:
+        raise ValueError("self link is not a PatientFlag search")
+    return True
+
+
+def _may_be_damaged_indicator(resource: FHIRResource) -> bool:
+    """True if a resource is neither a known part nor clearly about something else."""
+    resource_type = resource["resourceType"]
+    if not isinstance(resource_type, str) or not resource_type:
+        return True
+    if resource_type == "Condition" or _belongs_to_other_flag(resource):
+        return False
+    if resource_type == "Flag":
+        return _category_code(resource, ADJUSTMENT_CATEGORY_SYSTEM) is None
+    return _category_code(resource, PATIENT_FLAG_CATEGORY_SYSTEM) is not None
+
+
 def _covers_nraf(bundle: FHIRResource) -> bool:
     """True if a Bundle without an NRAF indicator shows that the patient has none.
 
     A search for another flag type (e.g. ``code=FGM``) says nothing about NRAF. The
     ``self`` link records what the search asked for. Without that link, resources
     for another flag type mean the Bundle cannot be trusted to cover NRAF.
+
+    :raises ValueError: if part of the Bundle is unreadable, so an NRAF flag could
+        be there unseen.
     """
-    for link in bundle.get("link", []) or []:
-        if link.get("relation") == "self" and link.get("url"):
-            codes = parse_qs(urlsplit(link["url"]).query).get("code")
-            return codes is None or NRAF_CODE in codes
-    return not any(
-        _belongs_to_other_flag(entry.get("resource") or {})
-        for entry in bundle.get("entry", []) or []
-    )
+    entries = bundle.get("entry") or []
+    if bundle.get("total") and not entries:
+        raise ValueError("Bundle has a total but no entries")
+    resources = [entry["resource"] for entry in entries]
+    for resource in resources:
+        if _may_be_damaged_indicator(resource):
+            raise ValueError("Bundle has an unreadable resource")
+
+    links = bundle.get("link")
+    if links is not None and not isinstance(links, list):
+        raise ValueError("Bundle link is not a list")
+    self_links = [link for link in links or [] if link.get("relation") == "self"]
+    if self_links:
+        return all(_self_link_covers_nraf(link) for link in self_links)
+    return not any(_belongs_to_other_flag(resource) for resource in resources)
 
 
 def _find_indicator_flag(bundle: FHIRResource) -> FHIRResource | None:
@@ -244,7 +280,9 @@ def _subject_nhs_number(resource: FHIRResource) -> str | None:
     return _strip_reference(reference) or None
 
 
-def fhir_bundle_to_internal(bundle: FHIRResource) -> InternalRecord:
+def fhir_bundle_to_internal(
+    bundle: FHIRResource, *, requested_code: str | None = None
+) -> InternalRecord:
     """Convert an NRAF Patient Flags FHIR Bundle into the internal representation.
 
     Returns the patient's NHS number, a flag summary, and the typed lists of
@@ -253,12 +291,32 @@ def fhir_bundle_to_internal(bundle: FHIRResource) -> InternalRecord:
     is the meaningful "no reasonable adjustment recorded" signal for downstream
     systems.
 
-    :raises ValueError: if the input is not a FHIR Bundle.
+    :param requested_code: the ``code`` the search asked for, if known. Pass it when
+        you can: a Bundle alone does not always show what the search covered.
+    :raises ValueError: if the input is not a FHIR Bundle, or is malformed.
     :raises UnsupportedFlagTypeError: if the Bundle is about another flag type, so
         it cannot say whether the patient has an NRAF flag.
     """
-    if not bundle or bundle.get("resourceType") != "Bundle":
+    if not isinstance(bundle, dict) or bundle.get("resourceType") != "Bundle":
         raise ValueError("Expected a FHIR Bundle resource")
+    if requested_code is not None and requested_code != NRAF_CODE:
+        raise UnsupportedFlagTypeError(
+            "The search was for another flag type; this converter reads NRAF only"
+        )
+    try:
+        return _convert_bundle(bundle)
+    except UnsupportedFlagTypeError:
+        raise
+    except (AttributeError, LookupError, TypeError, ValueError):
+        # Untrusted JSON of the wrong shape. Drop the original exception: its text
+        # can repeat Bundle content, such as an NHS number in a link.
+        raise ValueError("The FHIR Bundle is malformed") from None
+
+
+def _convert_bundle(bundle: FHIRResource) -> InternalRecord:
+    entries = bundle.get("entry")
+    if entries is not None and not isinstance(entries, list):
+        raise ValueError("Bundle entry is not a list")
 
     indicator = _find_indicator_flag(bundle)
     if indicator is None and not _covers_nraf(bundle):
