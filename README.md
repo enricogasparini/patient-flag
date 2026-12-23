@@ -104,21 +104,18 @@ ra-flag --from-file tests/fixtures/nraf_bundle.json
 
 # Show the raw FHIR Bundle, then the converted output:
 ra-flag 9449306753 --raw
-
-# Different flag category (default is NRAF):
-ra-flag 9449306753 --code FGM
 ```
 
 | Argument | Effect |
 |----------|--------|
 | `nhs_number` | The NHS number to look up in the sandbox. The CLI does not validate it |
 | `--from-file PATH` | Converts a saved Bundle and makes no network call. It takes priority over an NHS number |
-| `--code CODE` | The category to request. The default is `NRAF`, and the CLI does not validate it |
-| `--raw` | Prints the raw Bundle before the converted JSON. Use it with `--code FGM` or `--code CP-IS`, because the [converter maps `NRAF` only](#limits-to-know-before-you-rely-on-it) |
+| `--code CODE` | The category to request. Only `NRAF`, the default, is valid. Any other value stops the CLI with exit code 2 before it makes a call |
+| `--raw` | Prints the raw Bundle before the converted JSON |
 
 You must supply either an NHS number or `--from-file`. If the response body is a FHIR `OperationOutcome` (an error), the CLI prints it to stderr and exits with code 1.
 
-If the service returns a 4xx or 5xx status, or the network fails, the CLI stops with a Python stack trace instead. That trace can contain the NHS number.
+If the service returns a 4xx or 5xx status, or the call times out or fails, the CLI prints a one-line error to stderr and exits with code 1. That error leaves out the NHS number and the URL. A saved Bundle about another flag type also gives a one-line error and exit code 1.
 
 ### HTTP service: `ra-flag-api`
 
@@ -133,7 +130,7 @@ ra-flag-api            # or: python -m patient_flag.api
 | Method | Path | Purpose |
 |--------|------|---------|
 | GET | `/healthz` | Liveness probe. Reports the upstream environment label (`sandbox`, `integration`, `production` or `other`), not the full URL |
-| GET | `/patient-flag/{nhs_number}` | Converted internal JSON for a patient. The optional `code` query parameter is one of `NRAF` (the default), `FGM` or `CP-IS` |
+| GET | `/patient-flag/{nhs_number}` | Converted internal JSON for a patient. The optional `code` query parameter accepts `NRAF` only, which is the default |
 | GET | `/docs` | Swagger UI, to try the endpoints in the browser |
 
 ```bash
@@ -143,8 +140,8 @@ curl http://127.0.0.1:8000/patient-flag/9449306753
 
 | Status | Cause |
 |--------|-------|
-| `422` | The NHS number is not 10 digits, its check digit is wrong, or `code` is unknown |
-| `502` | The upstream service returned an `OperationOutcome` or a non-2xx status |
+| `422` | The NHS number is not 10 digits, its check digit is wrong, or `code` is not `NRAF`. The service makes no upstream call |
+| `502` | The upstream service returned an `OperationOutcome`, a non-2xx status or a Bundle about another flag type |
 | `504` | The upstream service timed out, or the network failed |
 
 The service has no authentication of its own, so keep it on the local machine. [Security policy](SECURITY.md#handling-of-patient-data) explains how it keeps patient data out of errors and access logs.
@@ -188,7 +185,7 @@ transaction_bundle = internal_to_fhir_bundle({
 
 ## Limits to know before you rely on it
 
-- **The converter maps `NRAF` only.** A request for `FGM` or `CP-IS` always gives `flag.present: false`, even when the patient has that flag. Never read it as "no FGM flag" or "no CP-IS flag".
+- **The converter reads `NRAF` only.** The CLI and the HTTP service refuse `FGM` and `CP-IS`, and the read converter raises `UnsupportedFlagTypeError` for a [Bundle about another flag type](docs/data-model.md#why-the-converter-skips-fgm-and-cp-is-resources). `flag.present: false` says nothing about those flags.
 - **An unfiltered read shows only whether the flag exists.** Without `code`, the service returns no supporting resources, so the adjustments, impairments and conditions are empty even when the patient has them. Request `code=NRAF` for the detail. The Python client leaves `code` out unless you pass it.
 - **Some clinical content is lost without an error.** The read converter drops `clinicalStatus`, so a condition that is no longer active looks active, and the write converter always writes `active`. The read converter also ignores an adjustment that has no category.
 - **The sandbox rejects a create without provenance.** `internal_to_fhir_bundle()` builds the Bundle anyway, and the sandbox returns HTTP 400 (seen in the sandbox on 23 December 2026). Supply `recordedBy` and `organisation`, either for the whole record or for each part and the flag.
@@ -200,8 +197,10 @@ transaction_bundle = internal_to_fhir_bundle({
 | Symptom | Cause | Fix |
 |---------|-------|-----|
 | `provide an NHS number or --from-file` | The CLI had neither | Pass one of them |
-| A `requests.exceptions.HTTPError` stack trace with status 400 from `ra-flag` | The service rejected the NHS number or `--code` (seen in the sandbox on 23 December 2026) | Check the 10 digits, and use `NRAF`, `FGM` or `CP-IS` |
-| `flag.present` is `false` | The patient has no RA Flag in the response, or you asked for another category | Repeat the request with `code=NRAF`. In the sandbox, use a [test number that returns one](docs/api-reference.md#sandbox-test-patients) |
+| `error: the service returned HTTP status 400` from `ra-flag` | The service rejected the request, such as when the NHS number is not valid (seen in the sandbox on 23 December 2026) | Check the 10 digits |
+| `--code must be NRAF`, or a `422` that says `code must be NRAF` | You asked for a flag type that the converter cannot read | Leave `code` out, or use `NRAF` |
+| `UnsupportedFlagTypeError`, or `the Bundle is about another flag type` | The Bundle came from a search for `FGM` or `CP-IS`, so it cannot show whether the patient has an RA Flag | Fetch the Bundle again with `code=NRAF` |
+| `flag.present` is `false` | The patient has no RA Flag in the response | In the sandbox, use a [test number that returns one](docs/api-reference.md#sandbox-test-patients) |
 | `ValueError: A real UserContext ... is required` | `base_url` points outside the sandbox with placeholder identity headers | Pass a `UserContext` built from the real session, with `is_placeholder=False` |
 | `ValueError: Expected a FHIR Bundle resource` | The input to the read converter is another resource, often an `OperationOutcome` | Check `resourceType` before converting |
 | `ValueError: internal input must include 'nhsNumber'` | The record has no NHS number | Add `nhsNumber` |

@@ -180,7 +180,7 @@ On write, the converter uses only `status`, `notes` and `provenance` from this o
 
 | Field | Type | Meaning |
 |---|---|---|
-| `present` | `bool` | `true` when the Bundle has an NRAF indicator. `false` means "no reasonable adjustment recorded", but only if you [requested NRAF or an unfiltered read](#why-the-converter-skips-fgm-and-cp-is-resources). An inactive flag also gives `true`, so read `status` too |
+| `present` | `bool` | `true` when the Bundle has an NRAF indicator. `false` means "no reasonable adjustment recorded", and says nothing about [other flag types](#why-the-converter-skips-fgm-and-cp-is-resources). An inactive flag also gives `true`, so read `status` too |
 | `flagId` | `str \| null` | The `id` of the indicator Flag |
 | `status` | `str \| null` | FHIR Flag `status`, such as `active`. Defaults to `active` on write |
 | `category` | `str \| null` | The flag category code, `NRAF` |
@@ -225,7 +225,7 @@ For a complete read output, see [`output.internal.json`](../examples/fhir_to_int
 `fhir_bundle_to_internal` classifies each Bundle entry by **resource type and code system**, in this order:
 
 1. **Validate the input.** Anything other than a `Bundle` raises `ValueError`.
-2. **Find the indicator** with `_find_indicator_flag`, and take the NHS number from its `subject` reference.
+2. **Find the indicator** with `_find_indicator_flag`, and take the NHS number from its `subject` reference. With no indicator, a Bundle [about another flag type](#why-the-converter-skips-fgm-and-cp-is-resources) raises `UnsupportedFlagTypeError`, which is a kind of `ValueError`.
 3. **Skip** the indicator itself, and any entry that belongs to another flag (see below).
 4. **Fill a missing NHS number** from the first remaining resource that has a `subject`.
 5. **Classify each remaining entry** with the table below.
@@ -252,10 +252,11 @@ An unfiltered `GET /PatientFlag` (without `code`) can return several flag types 
 | Bundle | Result |
 |---|---|
 | NRAF and other flags | The NRAF indicator, plus any adjustments, impairments and conditions in the Bundle that belong to it. The converter drops everything else |
-| Other flags only, such as a read with `code=FGM` | `flag.present` is `false`, `nhsNumber` is `null` and the lists are empty. This says **nothing** about the FGM or CP-IS flag |
-| No flags | The same output, which tells downstream systems that no reasonable adjustment is on record. It is not an error |
+| No NRAF indicator, from an unfiltered search or one with `code=NRAF` | `flag.present` is `false`, `nhsNumber` is `null` if no NRAF resource has one, and the lists hold any NRAF parts. This tells downstream systems that no reasonable adjustment is on record. It is not an error |
+| No NRAF indicator, from a search with another `code`, such as `FGM` | `UnsupportedFlagTypeError`, even when the Bundle is empty. The search did not ask about NRAF, so "not present" could be wrong |
+| No NRAF indicator or `self` link | `UnsupportedFlagTypeError` if the Bundle has resources for another flag, because nothing shows what the search covered. Otherwise `flag.present` is `false`, so check where the Bundle came from |
 
-`KNOWN_FLAG_CODES` (`NRAF`, `FGM` and `CP-IS`) plays no part here. The HTTP service uses it to validate its `code` parameter.
+`_covers_nraf` makes this decision. It reads the `code` parameter from the URL in the Bundle's `self` link, which records the search.
 
 ## Write: the create-payload shape
 

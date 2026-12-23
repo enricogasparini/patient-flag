@@ -41,7 +41,7 @@ The POC isolates the parts that a production version would replace or extend, so
 
 ## Healthcare non-functional concerns
 
-- **Patient-identifiable data stays out of the HTTP harness's error responses and logs.** It maps upstream failures to generic messages and logs only a status code or exception type. It also redacts NHS numbers from access logs. Keep this rule in any production version. The [security policy](../SECURITY.md#handling-of-patient-data) gives the limits, including the CLI, which does not follow it.
+- **Patient-identifiable data stays out of the HTTP harness's error responses and logs.** It maps upstream failures to generic messages and logs only a status code or exception type. It also redacts NHS numbers from access logs. Keep this rule in any production version. The [security policy](../SECURITY.md#handling-of-patient-data) gives the limits, including what the CLI prints.
 - **The NHS number is in the request path.** The harness uses `/patient-flag/{nhs_number}`, which is acceptable here only because the sandbox data is synthetic. A production design should prefer the identifier in a request body or header. It should also ensure that every log, proxy and tracing tool redacts the identifier.
 - **The HTTP harness checks the modulus-11 check digit of each NHS number**, not just its length, so it rejects transposition typos. The CLI and the library functions do not check it.
 - **Each upstream request carries a fresh `X-Request-ID`**, to correlate calls.

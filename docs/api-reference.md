@@ -367,6 +367,6 @@ These NHS England test numbers return data in the sandbox (seen live). Other val
 | Operations | `GET /PatientFlag` only | All the create, delete and bulk operations above |
 | Auth | None, on the open sandbox | OAuth 2.0: CIS2 user-restricted (recommended) or signed-JWT application-restricted. See [authentication](governance-and-onboarding.md#authentication-and-authorisation) |
 | Identity headers | Placeholder `UserContext`, including `x-user-role` and `x-org-code` | The OAS header set from the CIS2 session, plus a bearer token |
-| Categories converted | `NRAF` only. The converter recognises `FGM` and `CP-IS` resources so that it can skip them | All categories in scope for the use case |
+| Categories converted | `NRAF` only. The converter skips `FGM` and `CP-IS` resources, and refuses a [Bundle about another flag type](data-model.md#why-the-converter-skips-fgm-and-cp-is-resources) | All categories in scope for the use case |
 | Retries | None | No fixed requirement, but the OAS recommends three retries before you fail the transaction |
 | Onboarding | None for the open sandbox | All the [governance gates](governance-and-onboarding.md#governance-gates-before-production-checklist) |
