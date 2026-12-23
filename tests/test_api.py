@@ -6,7 +6,9 @@ service's behaviour (validation, happy path, redacted error mapping).
 
 import json
 from pathlib import Path
+from unittest.mock import MagicMock
 
+import pytest
 import requests
 from fastapi.testclient import TestClient
 
@@ -103,13 +105,29 @@ def test_upstream_network_error_mapped_to_redacted_504(monkeypatch):
     assert "9449306753" not in resp.json()["detail"]
 
 
+def test_unexpected_client_error_mapped_to_redacted_502(monkeypatch, caplog):
+    error = ValueError("bad redirect to https://x.test/PatientFlag?patient=9449306753")
+    monkeypatch.setattr(api._client, "get_patient_flags", MagicMock(side_effect=error))
+
+    resp = client.get("/patient-flag/9449306753")
+
+    assert resp.status_code == 502
+    assert "9449306753" not in resp.text
+    assert "9449306753" not in caplog.text
+
+
 def test_access_log_filter_redacts_nhs_number_in_msg():
     import logging
 
     f = api.NhsNumberRedactingFilter()
     record = logging.LogRecord(
-        "uvicorn.access", logging.INFO, "", 0,
-        'GET /patient-flag/9449306753 HTTP/1.1" 200', None, None,
+        "uvicorn.access",
+        logging.INFO,
+        "",
+        0,
+        'GET /patient-flag/9449306753 HTTP/1.1" 200',
+        None,
+        None,
     )
     assert f.filter(record) is True
     assert "9449306753" not in record.getMessage()
@@ -122,9 +140,88 @@ def test_access_log_filter_redacts_nhs_number_in_tuple_args():
 
     f = api.NhsNumberRedactingFilter()
     record = logging.LogRecord(
-        "uvicorn.access", logging.INFO, "", 0,
-        '%s - "%s" %d', ("127.0.0.1", "GET /patient-flag/9449306753 HTTP/1.1", 200), None,
+        "uvicorn.access",
+        logging.INFO,
+        "",
+        0,
+        '%s - "%s" %d',
+        ("127.0.0.1", "GET /patient-flag/9449306753 HTTP/1.1", 200),
+        None,
     )
     assert f.filter(record) is True
     assert "9449306753" not in record.getMessage()
     assert "[REDACTED]" in record.getMessage()
+
+
+@pytest.mark.parametrize("code", ["FGM", "CP-IS"])
+def test_refuses_flag_types_the_converter_cannot_read(monkeypatch, code):
+    # The converter only reads NRAF, so answering for another flag type would always
+    # say "not present", even for a patient who has that flag.
+    upstream = MagicMock()
+    monkeypatch.setattr(api._client, "get_patient_flags", upstream)
+
+    resp = client.get("/patient-flag/9449306753", params={"code": code})
+
+    assert resp.status_code == 422
+    assert "NRAF" in resp.json()["detail"]
+    upstream.assert_not_called()
+
+
+def test_upstream_bundle_for_another_flag_type_mapped_to_502(monkeypatch):
+    bundle = {
+        "resourceType": "Bundle",
+        "type": "searchset",
+        "link": [{"relation": "self", "url": "https://x.test/PatientFlag?code=FGM"}],
+        "entry": [],
+    }
+    monkeypatch.setattr(api._client, "get_patient_flags", lambda *a, **k: bundle)
+
+    resp = client.get("/patient-flag/9449306753")
+    assert resp.status_code == 502
+    assert resp.json()["detail"] == "upstream patient-flags request failed"
+
+
+def _nraf_bundle_with(**indicator_fields) -> dict:
+    bundle = json.loads(FIXTURE.read_text(encoding="utf-8"))
+    indicator = next(
+        e["resource"]
+        for e in bundle["entry"]
+        if e["resource"]["resourceType"] == "Flag"
+        and e["resource"]["code"]["coding"][0]["code"] == "NRAF"
+    )
+    indicator.update(indicator_fields)
+    return bundle
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        None,
+        [],
+        ["x"],
+        "text",
+        {"resourceType": "Patient"},
+        {"resourceType": "Bundle", "entry": [None]},
+        {"resourceType": "Bundle", "link": [None]},
+        {"resourceType": "Bundle", "link": [{"relation": "self", "url": "http://[x"}]},
+        _nraf_bundle_with(id=123),
+        _nraf_bundle_with(id="\ud800"),
+    ],
+)
+def test_malformed_upstream_body_mapped_to_502(monkeypatch, body):
+    monkeypatch.setattr(api._client, "get_patient_flags", lambda *a, **k: body)
+    safe_client = TestClient(api.app, raise_server_exceptions=False)
+
+    resp = safe_client.get("/patient-flag/9449306753")
+
+    assert resp.status_code == 502
+    assert resp.json()["detail"] == "upstream patient-flags request failed"
+
+
+def test_passes_requested_code_to_converter(monkeypatch):
+    convert = MagicMock(return_value={"flag": {"present": True}})
+    bundle = {"resourceType": "Bundle"}
+    monkeypatch.setattr(api._client, "get_patient_flags", lambda *a, **k: bundle)
+    monkeypatch.setattr(api, "fhir_bundle_to_internal", convert)
+    client.get("/patient-flag/9449306753")
+    assert convert.call_args.kwargs == {"requested_code": "NRAF"}

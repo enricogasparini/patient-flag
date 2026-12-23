@@ -1,4 +1,9 @@
-# NHS Patient Flags: Reasonable Adjustment Flag (NRAF) — FHIR R4 to internal JSON converter (POC)
+<!--
+type: explanation
+audience: Developers and architects integrating with the NHS Patient Flags Service, to decide whether to fork this converter and to install and run it
+-->
+
+# NHS Patient Flags: Reasonable Adjustment Flag (NRAF) FHIR R4 and internal JSON converter (POC)
 
 [![CI](https://github.com/enricogasparini/patient-flag/actions/workflows/ci.yml/badge.svg)](https://github.com/enricogasparini/patient-flag/actions/workflows/ci.yml)
 [![Coverage](.github/badges/coverage.svg)](https://github.com/enricogasparini/patient-flag/actions/workflows/ci.yml)
@@ -7,28 +12,19 @@
 [![Ruff](https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/astral-sh/ruff/main/assets/badge/v2.json)](https://github.com/astral-sh/ruff)
 [![Checked with mypy](https://img.shields.io/badge/mypy-checked-blue)](https://mypy-lang.org/)
 
-This project converts a patient's **Reasonable Adjustment (RA) Flag** between
-the NHS England **Patient Flags Service - FHIR API** (FHIR R4, UK Core based)
-and a simplified internal JSON shape, in both directions, so that a health or
-care system can read RA Flags from, and prepare RA Flag records for, the National
-Care Records Service (NCRS) without working in raw FHIR. The Reasonable
-Adjustment Flag (category `NRAF`) is one of the flags the Patient Flags Service
-carries, alongside Female Genital Mutilation (FGM) and Child Protection -
-Information Sharing (CP-IS). The driver is **DAPB4019**: the Information
-Standards Notice published under section 250 of the Health and Social Care Act
-2012 makes recording, sharing and reading the Reasonable Adjustment Digital Flag
-(RADF) **mandatory** for all NHS and publicly funded health and social care
-providers in England, with full compliance required by **30 September 2026**.
+This project converts a patient's **Reasonable Adjustment (RA) Flag** between NHS England's FHIR (health data exchange standard) format and a simplified internal JSON shape, in both directions. The flag records the changes a patient needs to use a service, such as written communication.
 
-> **Status: proof of concept.** Built to prove the integration end to end.
-> The **read path runs today** against the open-access NHS sandbox with zero
-> onboarding paperwork. The **write path's create payload is accepted by the
-> sandbox (HTTP 201)** — that is *structural* acceptance against the live API
-> (required fields and shape), **not** full England-profile conformance — and the
-> sandbox is stateless, so nothing is persisted. Real, persisted writes and full
-> conformance validation need an authenticated INT or Production environment plus
-> the onboarding gates set out in
-> [`docs/governance-and-onboarding.md`](docs/governance-and-onboarding.md).
+With the converter, a health or care system can read RA Flags from the National Care Records Service (NCRS) without working in raw FHIR. The system can also prepare RA Flag records for the NCRS.
+
+The FHIR side is the NHS England **Patient Flags Service - FHIR API** (FHIR R4, based on UK Core, the UK's shared FHIR profiles).
+
+Under the **DAPB4019** standard, recording, sharing and reading the flag is **mandatory** for all NHS and publicly funded health and social care providers in England. The deadline for full compliance is **30 September 2026**. See [the mandate](docs/governance-and-onboarding.md#the-dapb4019-mandate).
+
+> **Status: proof of concept (POC).** Its purpose is to prove the integration end to end.
+>
+> - The **read path runs today** against the open-access NHS sandbox, with no onboarding paperwork.
+> - The sandbox **accepts the create payload from the write path (HTTP 201)**. That confirms its required fields and shape against the live API. It does not confirm full conformance to the England profiles.
+> - The sandbox is stateless, so it stores nothing. Persisted writes and full conformance checks need an authenticated INT (integration test) or Production environment, plus the [onboarding gates](docs/governance-and-onboarding.md#governance-gates-before-production-checklist).
 
 ## Contents
 
@@ -40,6 +36,8 @@ providers in England, with full compliance required by **30 September 2026**.
   - [CLI: `ra-flag`](#cli-ra-flag)
   - [HTTP service: `ra-flag-api`](#http-service-ra-flag-api)
   - [As a library](#as-a-library)
+- [Limits to know before you rely on it](#limits-to-know-before-you-rely-on-it)
+- [Fix common problems](#fix-common-problems)
 - [Testing and coverage](#testing-and-coverage)
 - [Project layout](#project-layout)
 - [Environments](#environments)
@@ -49,101 +47,86 @@ providers in England, with full compliance required by **30 September 2026**.
 
 ## Documentation
 
-Deep documentation lives under [`docs/`](docs/). Start here:
-
-| Document | What it covers |
-|----------|----------------|
-| [docs/api-reference.md](docs/api-reference.md) | Precise reference for the Patient Flags Service - FHIR API: every path and operation, headers, query parameters, response and error model, and operational semantics (no individual update, delete-then-create, the INT calling-system requirement). Derived from the OpenAPI spec and cross-checked against the client code. |
-| [docs/data-model.md](docs/data-model.md) | The NRAF data model and the exact FHIR Bundle <-> internal JSON mapping this converter applies in both directions, including the England R4 profiles, SNOMED CT coding and provenance handling. |
-| [docs/governance-and-onboarding.md](docs/governance-and-onboarding.md) | The non-code route to production: the DAPB4019 mandate, provider versus supplier responsibilities, authentication modes (CIS2 user-restricted, signed-JWT application-restricted), and the onboarding gates (ODS code, DSPT, DCB0129/DCB0160 clinical safety, DPIA, Connection Agreement, conformance and penetration testing). |
-| [docs/architecture.md](docs/architecture.md) | The POC architecture: components, data flow, the deliberate seams (authentication, environment, internal model) and healthcare non-functionals, and what is proven today versus what production requires. |
+| Document | Use it to |
+|----------|-----------|
+| [Architecture](docs/architecture.md) | See the components, the data flow, the seams left for production, and what the POC has and has not proved |
+| [API reference](docs/api-reference.md) | Look up each Patient Flags API path, header, query parameter, response and error |
+| [Data model](docs/data-model.md) | Look up the exact mapping between the FHIR Bundle and the internal JSON, including profiles, SNOMED CT (clinical terms) coding and provenance |
+| [Governance and onboarding](docs/governance-and-onboarding.md) | Plan the non-code route to production: the mandate, authentication modes and onboarding gates |
+| [Worked examples](examples/README.md) | Compare real input and output files for both directions |
+| [Using and forking](CONTRIBUTING.md) | Run the checks in your own fork |
+| [Security policy](SECURITY.md) | See how the project handles patient data, and report a vulnerability |
+| [Notice for vendored material](reference/NOTICE.md) | Check who owns the OpenAPI specification in this repository |
 
 ## Background
 
-The RA Flag is a national record held on the NCRS. It is delivered through the
-consolidated **Patient Flags Service - FHIR API** (FHIR R4), which carries three
-flag categories: the National Reasonable Adjustments Flag (NRAF), Female Genital
-Mutilation (FGM) and Child Protection - Information Sharing (CP-IS). RA and FGM
-support both access and update; CP-IS is access-only. The legacy STU3
-"Reasonable Adjustment Flag - FHIR API" is retired and superseded, and the
-associated legacy servers were decommissioned in March 2026; this project
-targets the current FHIR R4 service only.
+The RA Flag is a national record that the NCRS holds. The Patient Flags Service carries it as category `NRAF` (National Reasonable Adjustments Flag), alongside two others:
 
-The genuinely hard parts of an integration are the governance gates (CIS2
-authentication, DCB0129 clinical safety, DSPT, technical conformance), **not**
-the JSON <-> FHIR transformation. This POC proves out the transformation and the
-read contract, and documents the governance route separately in
-[`docs/governance-and-onboarding.md`](docs/governance-and-onboarding.md).
+- Female Genital Mutilation (FGM)
+- Child Protection - Information Sharing (CP-IS)
+
+The [category table](docs/api-reference.md#flag-categories) shows which categories a system can update. This project targets the current FHIR R4 service only. That service supersedes the [retired](docs/api-reference.md#scope-and-status) "Reasonable Adjustment Flag - FHIR API", which used STU3 (an older FHIR version).
+
+The hard part of an integration is governance, such as CIS2 (NHS staff sign-in) authentication, DCB0129 (manufacturer clinical safety standard), the DSPT (data security toolkit) and technical conformance. Converting between JSON and FHIR is the easier part. This POC proves the conversion and the read contract, and documents the [governance route](docs/governance-and-onboarding.md) separately.
 
 ## Feature overview
 
-The converter works in both directions:
+The converter works in both directions, and the [architecture](docs/architecture.md#data-flow) has a diagram of the flow.
 
-```
-  read   GET /PatientFlag ──▶ fhir_bundle_to_internal()  ──▶ internal JSON
-         (FHIR searchset      (fhir_to_internal.py)
-          Bundle)
+- **FHIR to internal (read):** `fhir_bundle_to_internal()` takes the FHIR `searchset` Bundle that `GET /PatientFlag` returns. It produces a flag summary plus typed lists of adjustments, impairments and conditions. `flag.present` answers the question "is there a reasonable adjustment recorded?". Read `flag.status` too, because an inactive flag also gives `present: true`.
+- **Internal to FHIR (write):** `internal_to_fhir_bundle()` takes an internal RA record and builds a FHIR **transaction** Bundle (a set of resources sent together) that follows the England profiles. The function needs only `nhsNumber`, but the sandbox rejects a create without [provenance](#limits-to-know-before-you-rely-on-it).
 
-  write  internal JSON    ──▶ internal_to_fhir_bundle()  ──▶ FHIR transaction
-                              (internal_to_fhir.py)           Bundle (ready to POST)
-```
-
-- **FHIR to internal (read):** take the FHIR `searchset` Bundle returned by
-  `GET /PatientFlag` and flatten it into internal JSON: a flag summary plus typed
-  lists of adjustments, impairments and conditions. `flag.present` is the
-  meaningful "is there a reasonable adjustment recorded?" signal.
-- **Internal to FHIR (write):** take an internal RA record and build an
-  England-profiled FHIR **transaction** Bundle, ready to POST. Only `nhsNumber`
-  is required; everything else is optional.
-
-The two directions **round-trip**: converting a Bundle built from an internal
-record reproduces the original clinical content (NHS number, adjustments,
-impairments, conditions, flag notes). Provenance (who recorded it, on behalf of
-which organisation, and when) is preserved on every element in both directions.
-For the full mapping, including England R4 profiles and SNOMED CT coding, see
-[`docs/data-model.md`](docs/data-model.md).
+The converter **round-trips**, so converting a Bundle built from an internal record reproduces its clinical content, apart from the [losses listed below](#limits-to-know-before-you-rely-on-it). Provenance (who recorded an element, for which organisation, and when) stays with each element in both directions. The [data model](docs/data-model.md#round-trip-guarantee-and-its-limits) lists in full what survives and what does not.
 
 ## Install
+
+You need Python 3.10 or later. CI tests 3.10, 3.11 and 3.12.
 
 ```bash
 python3 -m venv .venv && source .venv/bin/activate
 pip install -e ".[dev]"
 ```
 
-Requires Python 3.10 or later.
+The `dev` extra adds the test, lint, type-check and audit tools. To run the converter alone, use `pip install -e .` instead.
 
 ## Usage
 
 ### CLI: `ra-flag`
 
-The `ra-flag` console script reads an RA Flag for an NHS number and prints the
-converted internal JSON.
+The `ra-flag` command reads an RA Flag for an NHS number and prints the converted internal JSON.
 
 ```bash
 # Live sandbox read (open access, no credentials):
 ra-flag 9449306753                 # or: python -m patient_flag.cli 9449306753
 
-# Offline — convert a saved Bundle, no network:
+# Offline: convert a saved Bundle, no network:
 ra-flag --from-file tests/fixtures/nraf_bundle.json
 
-# Show the raw FHIR Bundle and the converted output side by side:
+# Show the raw FHIR Bundle, then the converted output:
 ra-flag 9449306753 --raw
-
-# Different flag category (default is NRAF):
-ra-flag 9449306753 --code FGM
 ```
 
-You must supply either an NHS number or `--from-file`. If the upstream service
-returns a FHIR `OperationOutcome` (an error), the CLI prints it to stderr and
-exits non-zero.
+| Argument | Effect |
+|----------|--------|
+| `nhs_number` | The NHS number to look up in the sandbox. The CLI does not validate it |
+| `--from-file PATH` | Converts a saved Bundle and makes no network call. It takes priority over an NHS number |
+| `--code CODE` | The category to request. Only `NRAF`, the default, is valid. Any other value stops the CLI with exit code 2 before it makes a call |
+| `--raw` | Prints the raw Bundle before the converted JSON |
+
+You must supply either an NHS number or `--from-file`. The CLI prints a one-line error to stderr and exits with code 1 when:
+
+- the service returns a 4xx or 5xx status
+- the call times out or fails
+- the response or saved file is a FHIR `OperationOutcome` (an error)
+- the CLI cannot read the response or saved file, or it is a Bundle about another flag type
+
+The error never includes the NHS number, the URL or the response body, even with `--raw`.
 
 ### HTTP service: `ra-flag-api`
 
-The `ra-flag-api` console script starts a thin FastAPI service that wraps the
-read path, so you can exercise the whole chain (sandbox call -> FHIR ->
-internal JSON) from a browser, curl or Postman. It binds to
-`http://127.0.0.1:8000`. It is a deliberately simple, stateless HTTP shape, so
-the local test harness doubles as a reference for a production service.
+The `ra-flag-api` command starts a thin, stateless FastAPI service around the read path. It is a local test harness that doubles as a reference for a production service. You can then try the whole chain from a browser, curl or Postman.
+
+The service listens on `http://127.0.0.1:8000`, which `api.py` fixes in code, and always calls the sandbox.
 
 ```bash
 ra-flag-api            # or: python -m patient_flag.api
@@ -151,25 +134,26 @@ ra-flag-api            # or: python -m patient_flag.api
 
 | Method | Path | Purpose |
 |--------|------|---------|
-| GET | `/healthz` | Liveness probe; reports the upstream environment label (`sandbox`, `integration`, `production` or `other`), not the full URL. |
-| GET | `/patient-flag/{nhs_number}` | Converted internal RA-flag JSON for a patient. Optional `?code=` query parameter selects the flag category (one of `NRAF`, `FGM`, `CP-IS`); defaults to `NRAF`. |
-| GET | `/docs` | Swagger UI, to try the endpoints in the browser. |
+| GET | `/healthz` | Liveness probe. Reports the upstream environment label (`sandbox`, `integration`, `production` or `other`), not the full URL |
+| GET | `/patient-flag/{nhs_number}` | Converted internal JSON for a patient. The optional `code` query parameter accepts `NRAF` only, which is the default |
+| GET | `/docs` | Swagger UI, to try the endpoints in the browser |
 
 ```bash
 curl http://127.0.0.1:8000/healthz
 curl http://127.0.0.1:8000/patient-flag/9449306753
 ```
 
-Error mapping: an NHS number that is not 10 digits, or an unknown `code`, returns
-`422`; an upstream `OperationOutcome` or non-2xx response returns `502`; an
-upstream network failure or timeout returns `504`. The service never echoes
-upstream detail (which may contain patient-identifiable data) to the caller;
-detail is logged server-side only, and the access logs redact 10-digit NHS
-numbers.
+| Status | Cause |
+|--------|-------|
+| `422` | The NHS number is not 10 digits, its check digit is wrong, or `code` is not `NRAF`. The service makes no upstream call |
+| `502` | The upstream service returned an `OperationOutcome`, a non-2xx status, a malformed body or a Bundle about another flag type |
+| `504` | The upstream service timed out, or the network failed |
+
+The service has no authentication of its own, so keep it on the local machine. [Security policy](SECURITY.md#handling-of-patient-data) explains how it keeps patient data out of errors and access logs.
 
 ### As a library
 
-The package exports the two converter functions and the read client:
+The package exports the two converter functions and the read client, plus `UserContext`, `NRAF_CODE` and `SANDBOX_BASE_URL`:
 
 ```python
 from patient_flag import (
@@ -181,7 +165,7 @@ from patient_flag import (
 # Read: sandbox call -> FHIR Bundle -> internal JSON
 client = PatientFlagsClient()
 bundle = client.get_patient_flags("9449306753", code="NRAF")
-internal = fhir_bundle_to_internal(bundle)
+internal = fhir_bundle_to_internal(bundle, requested_code="NRAF")
 
 # Write: internal record -> FHIR transaction Bundle (build only;
 # submission is out of scope for the stateless sandbox)
@@ -191,11 +175,43 @@ transaction_bundle = internal_to_fhir_bundle({
         "categoryCode": "001",
         "code": {"system": "https://snomed.info/sct", "code": "520491000000109"},
     }],
+    "provenance": {"recordedBy": "Dr Test", "organisation": "Test Practice"},
 })
 ```
 
-See [`examples/`](examples/) for both directions with real input and output
-files, all regenerated from the live code by `python examples/generate_examples.py`.
+`PatientFlagsClient` takes all its settings as arguments. The project reads no environment variables or configuration files.
+
+| Argument | Default | Purpose |
+|----------|---------|---------|
+| `base_url` | The sandbox URL | The environment to call. `config.py` also defines `INT_BASE_URL` and `PROD_BASE_URL` |
+| `user_context` | Placeholder `UserContext` | The user, role and organisation headers. Any other environment needs a real context with `is_placeholder=False`, or the client raises `ValueError` |
+| `timeout` | `20.0` | Seconds to wait for the service |
+| `session` | A new `requests.Session` | Pass your own to add retries, because the client makes one attempt only |
+
+## Limits to know before you rely on it
+
+- **The converter reads `NRAF` only.** The CLI and the HTTP service refuse `FGM` and `CP-IS`, and the read converter raises `UnsupportedFlagTypeError` for a [Bundle about another flag type](docs/data-model.md#why-the-converter-skips-fgm-and-cp-is-resources). `flag.present: false` says nothing about those flags.
+- **Tell the read converter which code you requested.** Pass `requested_code` to `fhir_bundle_to_internal()`, and it refuses any code except `NRAF`. Without it, the converter relies on the Bundle's `self` link. An `FGM` or `CP-IS` search can then read as `flag.present: false` if the link leaves out the code, or if the Bundle is empty and has no link. The same limit applies to `--from-file`.
+- **An unfiltered read shows only whether the flag exists.** Without `code`, the service returns no supporting resources, so the adjustments, impairments and conditions are empty even when the patient has them. Request `code=NRAF` for the detail. The Python client leaves `code` out unless you pass it.
+- **Some clinical content is lost without an error.** The read converter drops `clinicalStatus`, so a condition that is no longer active looks active, and the write converter always writes `active`. The read converter also ignores an adjustment that has no category.
+- **The sandbox rejects a create without provenance.** `internal_to_fhir_bundle()` builds the Bundle anyway, and the sandbox returns HTTP 400 (seen in the sandbox on 23 December 2026). Supply `recordedBy` and `organisation`, either for the whole record or for each part and the flag.
+- **Nothing here sends a write.** The package builds the Bundle, and only the live tests post one, to the sandbox.
+- **The package has no authentication.** The client marks where a token would go but does not add one, and INT and Production need one.
+
+## Fix common problems
+
+| Symptom | Cause | Fix |
+|---------|-------|-----|
+| `provide an NHS number or --from-file` | The CLI had neither | Pass one of them |
+| `error: the service returned HTTP status 400` from `ra-flag` | The service rejected the request, such as when the NHS number is not valid (seen in the sandbox on 23 December 2026) | Check the 10 digits |
+| `--code must be NRAF`, or a `422` that says `code must be NRAF` | You asked for a flag type that the converter cannot read | Leave `code` out, or use `NRAF` |
+| `UnsupportedFlagTypeError`, or `the Bundle is about another flag type` | The Bundle came from a search for `FGM` or `CP-IS`, so it cannot show whether the patient has an RA Flag | Fetch the Bundle again with `code=NRAF` |
+| `flag.present` is `false` | The patient has no RA Flag in the response | In the sandbox, use a [test number that returns one](docs/api-reference.md#sandbox-test-patients) |
+| `ValueError: A real UserContext ... is required` | `base_url` points outside the sandbox with placeholder identity headers | Pass a `UserContext` built from the real session, with `is_placeholder=False` |
+| `ValueError: The FHIR Bundle is malformed`, or `the input is not a readable FHIR Bundle` | The converter cannot read part of the Bundle, so it cannot confirm whether the patient has an RA Flag | Fetch the Bundle again. Do not treat it as "not present" |
+| `ValueError: Expected a FHIR Bundle resource` | The input to the read converter is another resource, often an `OperationOutcome` | Check `resourceType` before converting |
+| `ValueError: internal input must include 'nhsNumber'` | The record has no NHS number | Add `nhsNumber` |
+| HTTP 400 with `contained - error: Field required` when you post a Bundle | The record has no provenance (seen in the sandbox on 23 December 2026) | Add `recordedBy` and `organisation` |
 
 ## Testing and coverage
 
@@ -205,30 +221,33 @@ mypy                # static type checking (src/patient_flag)
 pytest              # tests + coverage
 ```
 
-The default suite is **fully offline and CI-safe**: sandbox calls are mocked, and
-the fixtures are a real captured sandbox response plus the official OAS example.
-Coverage is enforced at **>= 80%** (`--cov-fail-under=80`); the current total is
-**~97%** across the offline suite (plus the live sandbox tests, run separately).
+The default suite is **fully offline and safe for CI**. It mocks the sandbox calls, and its fixtures are a captured sandbox response and the official example from the OpenAPI specification (OAS). `pytest` fails if coverage drops below **80%** (`--cov-fail-under=80`), and the offline suite covers about **98%**.
 
 | Suite | Covers |
 |-------|--------|
-| `test_fhir_to_internal.py` | FHIR -> internal against the captured sandbox Bundle |
-| `test_oas_example.py` | FHIR -> internal against the official OAS example |
-| `test_internal_to_fhir.py` | internal -> FHIR transaction Bundle shape |
-| `test_round_trip.py` | internal -> FHIR -> internal preserves clinical content |
-| `test_client.py` | request shape + required NHS context headers |
-| `test_api.py` | HTTP service happy path, validation and error mapping |
-| `test_cli.py` | CLI entry point (file and live modes) |
-| `test_sandbox_live.py` | live NHS sandbox: read chain + create payload accepted (HTTP 201) |
+| `test_fhir_to_internal.py` | FHIR to internal, against the captured sandbox Bundle and edge cases |
+| `test_oas_example.py` | FHIR to internal, against the official OAS example |
+| `test_internal_to_fhir.py` | Shape of the FHIR transaction Bundle |
+| `test_round_trip.py` | A record keeps its content after both conversions |
+| `test_client.py` | Request shape, NHS context headers and the placeholder identity guard |
+| `test_api.py` | HTTP service: happy path, validation, error mapping and log redaction |
+| `test_cli.py` | CLI entry point, in file and live modes |
+| `test_nhs.py` | NHS number check digit |
+| `test_sandbox_live.py` | Live NHS sandbox: the read chain works, and the API accepts the create payload (HTTP 201) but rejects a Bundle without an `id` |
 
-The live `test_sandbox_live.py` tests make real network calls to the open NHS
-sandbox and are marked `sandbox`, so they are **deselected from the default
-`pytest` run**. CI runs them in a dedicated **NHS sandbox validity** job, so every
-change is checked against the live API:
+The live tests make real network calls to the open NHS sandbox. They carry the `sandbox` marker, so the default `pytest` run **deselects them**:
 
 ```bash
 pytest -m sandbox --no-cov   # run the live sandbox checks explicitly
 ```
+
+GitHub Actions runs three jobs on each push to `main` and each pull request into it:
+
+| Job | Checks |
+|-----|--------|
+| Lint, type-check & audit | `ruff`, `mypy` and an advisory `pip-audit` |
+| Test | The offline suite on each supported Python version, and that the [worked examples](examples/README.md) match the code |
+| NHS sandbox validity (live) | The live sandbox tests |
 
 ## Project layout
 
@@ -240,12 +259,13 @@ src/patient_flag/
   fhir_to_internal.py   FHIR Bundle -> internal JSON   (read path)
   internal_to_fhir.py   internal JSON -> FHIR Bundle   (write path)
   models.py             internal record shapes
+  nhs.py                NHS number check-digit validation (used by api.py)
   cli.py                ra-flag console script: NHS number in -> internal JSON out
   api.py                ra-flag-api console script: local FastAPI harness
 examples/
   fhir_to_internal/     FHIR in -> internal JSON out  (input + output)
   internal_to_fhir/     internal JSON in -> FHIR out  (input + output)
-  generate_examples.py  regenerates the above from live code
+  generate_examples.py  regenerates the outputs above from live code
 tests/
   fixtures/             captured sandbox response + OAS example Bundle
 docs/                   deep documentation (see the Documentation section above)
@@ -255,39 +275,21 @@ reference/
 
 ## Environments
 
-| Env | Base URL | Auth |
-|-----|----------|------|
-| Sandbox | `https://sandbox.api.service.nhs.uk/patient-flags-api/FHIR/R4` | None (open access, stateless, canned scenarios) |
-| INT | `https://int.api.service.nhs.uk/patient-flags-api/FHIR/R4` | Enforced (CIS2 or signed-JWT); also requires an app-level calling-system attribute, or GET calls fail with HTTP 400 |
-| Production | `https://api.service.nhs.uk/patient-flags-api/FHIR/R4` | Live NCRS; onboarding required |
+NHS England runs the service as a sandbox, an integration environment (INT) and Production. The API reference lists their [base URLs and authentication](docs/api-reference.md#environments-and-base-urls).
 
-The sandbox needs no OAuth, but it does expect a set of NHS context headers
-(user, role and organisation identity); these are sent by `config.UserContext`
-with sandbox-acceptable placeholders. In INT and Production they are populated
-from the authenticated CIS2 session, and an `Authorization: Bearer` token is
-injected at the seam marked in `client.py`. The full authentication model and
-the onboarding gates are documented in
-[`docs/governance-and-onboarding.md`](docs/governance-and-onboarding.md).
+The sandbox needs no OAuth, but it does expect NHS context headers for the user, role and organisation. `config.UserContext` sends them, with placeholder values that the sandbox accepts. In INT and Production those values come from the authenticated CIS2 session, and `client.py` marks where to add the `Authorization: Bearer` token.
 
-The sandbox proves **read correctness, the transformation, and that the write
-create payload is accepted (HTTP 201)** — but not persistence, full profile
-conformance, authentication or business rules, and it returns canned data with
-per-call randomised ids. For exactly what it can and cannot prove, see
-[`docs/api-reference.md`](docs/api-reference.md#sandbox-what-it-can-and-cannot-prove).
+The sandbox proves the read, the conversion and that the API accepts the create payload. It leaves [several things unproven](docs/api-reference.md#sandbox-what-it-can-and-cannot-prove), such as authentication and persistence.
 
 ## References
 
-- [docs/api-reference.md](docs/api-reference.md) — Patient Flags Service - FHIR API reference
-- [docs/data-model.md](docs/data-model.md) — RA Flag data model and FHIR <-> internal mapping
-- [docs/governance-and-onboarding.md](docs/governance-and-onboarding.md) — mandate, governance and onboarding
-- [docs/architecture.md](docs/architecture.md) — POC architecture and what production requires
-- Patient Flags API OpenAPI spec — [`reference/patient-flags-api-oas.json`](reference/patient-flags-api-oas.json) (see [`reference/NOTICE.md`](reference/NOTICE.md) for provenance)
-- NHS England — Patient Flags Service - FHIR API; Patient Flag Implementation Guide (Simplifier); DAPB4019 Information Standards Notice
+- The Patient Flags API OpenAPI specification is in [`reference/patient-flags-api-oas.json`](reference/patient-flags-api-oas.json).
+- NHS England publishes the Patient Flags Service - FHIR API, the Patient Flag Implementation Guide (Simplifier) and the DAPB4019 Information Standards Notice.
 
 ## Acknowledgements
 
-This project is built on the **Patient Flags Service - FHIR API**, designed and
-published by **NHS England** as part of the NHS England developer platform
+This project builds on the **Patient Flags Service - FHIR API**, which
+**NHS England** designed and published as part of the NHS England developer platform
 (<https://digital.nhs.uk/developer>). All credit for the API, its FHIR R4
 profiles, the UK Core and England code systems, the Reasonable Adjustment Digital
 Flag standard (DAPB4019) and the open-access sandbox belongs to NHS England.
@@ -307,12 +309,4 @@ with, endorsed by, or supported by NHS England.
 
 ## Project meta
 
-This is a personal, best-endeavours proof of concept, shared **as-is** under the
-MIT licence for reference and **forking**. It is **not accepting contributions,
-issues or pull requests** — if you want to build on it, please fork it. There is
-no expectation of support or maintenance; it is simply one developer giving back
-what they have learned.
-
-- [LICENSE](LICENSE) — MIT
-- [CONTRIBUTING.md](CONTRIBUTING.md) — using and forking this project (not accepting contributions)
-- [SECURITY.md](SECURITY.md) — security posture and reporting
+This is a personal proof of concept, shared **as-is** under the [MIT licence](LICENSE) for reference and **forking**. [Using and forking this project](CONTRIBUTING.md) explains the terms, including that it takes no issues or pull requests.

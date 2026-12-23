@@ -27,15 +27,20 @@ import re
 
 import requests
 from fastapi import FastAPI, HTTPException
+from pydantic import TypeAdapter
 
 from .client import PatientFlagsClient
-from .codes import KNOWN_FLAG_CODES, NRAF_CODE
+from .codes import NRAF_CODE
 from .config import INT_BASE_URL, PROD_BASE_URL, SANDBOX_BASE_URL
-from .fhir_to_internal import fhir_bundle_to_internal
+from .fhir_to_internal import UnsupportedFlagTypeError, fhir_bundle_to_internal
 from .models import InternalRecord
 from .nhs import is_valid_nhs_number
 
 logger = logging.getLogger("patient_flag.api")
+
+# Checks a converted record before FastAPI does, so that a bad upstream value is
+# reported as an upstream failure (502) and not as a server error (500).
+_record_adapter = TypeAdapter(InternalRecord)
 
 _NHS_NUMBER_RE = re.compile(r"\b\d{10}\b")
 
@@ -98,16 +103,16 @@ def get_patient_flag(nhs_number: str, code: str = NRAF_CODE) -> InternalRecord:
     """Return the internal Reasonable Adjustment Flag record for a patient.
 
     :param nhs_number: 10-digit NHS number (sandbox test patient, e.g. 9449306753).
-    :param code: flag category code; defaults to NRAF (Reasonable Adjustment).
+    :param code: flag category code; only NRAF (Reasonable Adjustment) is supported.
     """
     if not is_valid_nhs_number(nhs_number):
         raise HTTPException(
             status_code=422, detail="nhs_number must be a valid 10-digit NHS number"
         )
-    if code not in KNOWN_FLAG_CODES:
+    if code != NRAF_CODE:  # the converter reads NRAF only
         raise HTTPException(
             status_code=422,
-            detail=f"code must be one of {sorted(KNOWN_FLAG_CODES)}",
+            detail=f"code must be {NRAF_CODE}; this service cannot read other flag types",
         )
 
     try:
@@ -125,12 +130,31 @@ def get_patient_flag(nhs_number: str, code: str = NRAF_CODE) -> InternalRecord:
         raise HTTPException(
             status_code=504, detail="upstream patient-flags request timed out or was unreachable"
         ) from exc
+    except Exception as exc:  # e.g. a plain ValueError for a bad redirect address
+        # "from None" keeps the original, which can hold the NHS number, out of tracebacks.
+        logger.warning("Upstream patient-flags request error: %s", type(exc).__name__)
+        raise HTTPException(
+            status_code=502, detail="upstream patient-flags request failed"
+        ) from None
 
-    if bundle.get("resourceType") == "OperationOutcome":
+    if isinstance(bundle, dict) and bundle.get("resourceType") == "OperationOutcome":
         logger.warning("Upstream returned an OperationOutcome for a patient-flags read")
         raise HTTPException(status_code=502, detail="upstream patient-flags request failed")
 
-    return fhir_bundle_to_internal(bundle)
+    try:
+        record = fhir_bundle_to_internal(bundle, requested_code=code)
+        _record_adapter.dump_json(_record_adapter.validate_python(record))
+        return record
+    except UnsupportedFlagTypeError as exc:
+        logger.warning("Upstream returned a Bundle for another flag type")
+        raise HTTPException(
+            status_code=502, detail="upstream patient-flags request failed"
+        ) from exc
+    except ValueError as exc:  # malformed Bundle; the message can hold its content
+        logger.warning("Upstream returned a malformed response body")
+        raise HTTPException(
+            status_code=502, detail="upstream patient-flags request failed"
+        ) from exc
 
 
 def run() -> None:

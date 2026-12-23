@@ -1,4 +1,9 @@
-# Notice — vendored reference material
+---
+type: explanation
+audience: Anyone reusing the OpenAPI specification in this folder, to check who owns it and on what terms
+---
+
+# Notice: vendored reference material
 
 ## `patient-flags-api-oas.json`
 

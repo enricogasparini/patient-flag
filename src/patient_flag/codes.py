@@ -35,10 +35,6 @@ PROFILE_CONDITION = "https://fhir.nhs.uk/England/StructureDefinition/England-Con
 # Patient Demographics Service patient reference base.
 PDS_PATIENT_BASE = "https://api.service.nhs.uk/personal-demographics/FHIR/R4/Patient/"
 
-# Patient Flag category codes. NRAF = Reasonable Adjustment (the only category
-# this converter maps); the others are recognised so non-NRAF indicators in an
-# unfiltered ``GET /PatientFlag`` response are not misclassified.
+# Patient Flag category code. NRAF = Reasonable Adjustment, the only category this
+# converter reads or writes.
 NRAF_CODE = "NRAF"
-FGM_CODE = "FGM"
-CPIS_CODE = "CP-IS"
-KNOWN_FLAG_CODES = frozenset({NRAF_CODE, FGM_CODE, CPIS_CODE})
