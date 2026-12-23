@@ -189,12 +189,12 @@ def _covers_nraf(bundle: FHIRResource) -> bool:
     ``self`` link records what the search asked for. Without that link, resources
     for another flag type mean the Bundle cannot be trusted to cover NRAF.
 
-    :raises ValueError: if part of the Bundle is unreadable, so an NRAF flag could
-        be there unseen.
+    :raises ValueError: if part of the Bundle is unreadable or missing, so an NRAF
+        flag could be there unseen.
     """
     entries = bundle.get("entry") or []
-    if bundle.get("total") and not entries:
-        raise ValueError("Bundle has a total but no entries")
+    if (bundle.get("total") or 0) > len(entries):
+        raise ValueError("Bundle has fewer entries than its total")
     resources = [entry["resource"] for entry in entries]
     for resource in resources:
         if _may_be_damaged_indicator(resource):
@@ -203,6 +203,8 @@ def _covers_nraf(bundle: FHIRResource) -> bool:
     links = bundle.get("link")
     if links is not None and not isinstance(links, list):
         raise ValueError("Bundle link is not a list")
+    if any(link.get("relation") == "next" for link in links or []):
+        raise ValueError("Bundle is one page of a longer result")
     self_links = [link for link in links or [] if link.get("relation") == "self"]
     if self_links:
         return all(_self_link_covers_nraf(link) for link in self_links)

@@ -130,6 +130,12 @@ def get_patient_flag(nhs_number: str, code: str = NRAF_CODE) -> InternalRecord:
         raise HTTPException(
             status_code=504, detail="upstream patient-flags request timed out or was unreachable"
         ) from exc
+    except Exception as exc:  # e.g. a plain ValueError for a bad redirect address
+        # "from None" keeps the original, which can hold the NHS number, out of tracebacks.
+        logger.warning("Upstream patient-flags request error: %s", type(exc).__name__)
+        raise HTTPException(
+            status_code=502, detail="upstream patient-flags request failed"
+        ) from None
 
     if isinstance(bundle, dict) and bundle.get("resourceType") == "OperationOutcome":
         logger.warning("Upstream returned an OperationOutcome for a patient-flags read")

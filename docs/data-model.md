@@ -266,7 +266,7 @@ The Bundle alone cannot always show what the search covered. Pass the code that 
 A Bundle that the converter cannot read raises `ValueError`, and never reads as "not present". The error message leaves out the content of the Bundle. A structure of the wrong type counts as malformed, such as text where a list belongs. The HTTP service also rejects a wrong type in the converted record. With no NRAF indicator, these count too:
 
 - a `self` link that is not a `PatientFlag` search with a `patient` parameter
-- a `total` above zero with no entries
+- a `total` larger than the number of entries, or a `next` link, because the missing part could hold the flag
 - an entry that is empty, or has no usable `resourceType`
 - a `Flag` that is not an adjustment and does not belong to another flag, because it could be a damaged indicator
 

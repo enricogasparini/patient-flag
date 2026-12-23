@@ -105,13 +105,29 @@ def test_upstream_network_error_mapped_to_redacted_504(monkeypatch):
     assert "9449306753" not in resp.json()["detail"]
 
 
+def test_unexpected_client_error_mapped_to_redacted_502(monkeypatch, caplog):
+    error = ValueError("bad redirect to https://x.test/PatientFlag?patient=9449306753")
+    monkeypatch.setattr(api._client, "get_patient_flags", MagicMock(side_effect=error))
+
+    resp = client.get("/patient-flag/9449306753")
+
+    assert resp.status_code == 502
+    assert "9449306753" not in resp.text
+    assert "9449306753" not in caplog.text
+
+
 def test_access_log_filter_redacts_nhs_number_in_msg():
     import logging
 
     f = api.NhsNumberRedactingFilter()
     record = logging.LogRecord(
-        "uvicorn.access", logging.INFO, "", 0,
-        'GET /patient-flag/9449306753 HTTP/1.1" 200', None, None,
+        "uvicorn.access",
+        logging.INFO,
+        "",
+        0,
+        'GET /patient-flag/9449306753 HTTP/1.1" 200',
+        None,
+        None,
     )
     assert f.filter(record) is True
     assert "9449306753" not in record.getMessage()
@@ -124,8 +140,13 @@ def test_access_log_filter_redacts_nhs_number_in_tuple_args():
 
     f = api.NhsNumberRedactingFilter()
     record = logging.LogRecord(
-        "uvicorn.access", logging.INFO, "", 0,
-        '%s - "%s" %d', ("127.0.0.1", "GET /patient-flag/9449306753 HTTP/1.1", 200), None,
+        "uvicorn.access",
+        logging.INFO,
+        "",
+        0,
+        '%s - "%s" %d',
+        ("127.0.0.1", "GET /patient-flag/9449306753 HTTP/1.1", 200),
+        None,
     )
     assert f.filter(record) is True
     assert "9449306753" not in record.getMessage()

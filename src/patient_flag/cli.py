@@ -63,11 +63,13 @@ def main(argv: list[str] | None = None) -> int:
         parser.error(f"--code must be {NRAF_CODE}; this converter cannot read other flag types")
 
     if args.from_file:
-        with open(args.from_file, encoding="utf-8") as handle:
-            try:
+        try:
+            with open(args.from_file, encoding="utf-8") as handle:
                 bundle = json.load(handle)
-            except ValueError:
-                return _fail("the file is not valid JSON")
+        except OSError as exc:
+            return _fail(f"cannot read the file ({type(exc).__name__})")
+        except ValueError:
+            return _fail("the file is not valid JSON")
     elif args.nhs_number:
         client = PatientFlagsClient()
         # Never print the exception: its text embeds the URL and the NHS number.
@@ -80,7 +82,7 @@ def main(argv: list[str] | None = None) -> int:
             return _fail("the request timed out")
         except requests.ConnectionError:
             return _fail("could not reach the service")
-        except requests.RequestException as exc:
+        except Exception as exc:  # requests can also raise plain ValueErrors
             return _fail(f"the request failed ({type(exc).__name__})")
     else:
         parser.error("provide an NHS number or --from-file")  # raises SystemExit

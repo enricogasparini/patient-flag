@@ -109,12 +109,12 @@ def _http_error() -> requests.HTTPError:
         (requests.ReadTimeout("https://x.test/PatientFlag?patient=9449306753"), "timed out"),
         (requests.ConnectTimeout("https://x.test/PatientFlag?patient=9449306753"), "timed out"),
         (requests.RequestException("https://x.test/PatientFlag?patient=9449306753"), "failed"),
+        # requests lets some errors through as they are, e.g. for a bad redirect address.
+        (ValueError("netloc 'x\u21009449306753' at https://x.test/"), "failed (ValueError)"),
     ],
 )
 def test_failed_call_prints_short_error_without_nhs_number(monkeypatch, capsys, error, expected):
-    monkeypatch.setattr(
-        cli.PatientFlagsClient, "get_patient_flags", MagicMock(side_effect=error)
-    )
+    monkeypatch.setattr(cli.PatientFlagsClient, "get_patient_flags", MagicMock(side_effect=error))
 
     rc = cli.main(["9449306753"])
 
@@ -184,6 +184,17 @@ def test_from_file_with_invalid_json_prints_one_line_error(tmp_path, capsys, con
     captured = capsys.readouterr()
     assert captured.out == ""
     assert len(captured.err.splitlines()) == 1
+
+
+@pytest.mark.parametrize("name", ["missing.json", "."])
+def test_from_file_that_cannot_be_read_prints_one_line_error(tmp_path, capsys, name):
+    rc = cli.main(["--from-file", str(tmp_path / name)])
+
+    assert rc == 1
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert captured.err.startswith("error: cannot read the file")
+    assert captured.err.count("\n") == 1
 
 
 def test_passes_requested_code_to_converter(monkeypatch):

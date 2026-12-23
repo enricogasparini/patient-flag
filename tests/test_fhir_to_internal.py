@@ -476,3 +476,30 @@ def test_adjustment_without_an_indicator_is_unchanged():
     out = fhir_bundle_to_internal(_searchset([adjustment], url))
     assert out["flag"]["present"] is False
     assert len(out["adjustments"]) == 1
+
+
+_UNFILTERED = "https://x.test/PatientFlag?patient=9449306753"
+
+
+@pytest.mark.parametrize(
+    "extra",
+    [
+        {"total": 2},
+        {
+            "link": [
+                {"relation": "self", "url": _UNFILTERED},
+                {"relation": "next", "url": _UNFILTERED + "&page=2"},
+            ]
+        },
+    ],
+)
+def test_partial_result_without_an_indicator_is_refused(extra):
+    # The NRAF flag could be in the part that is missing.
+    bundle = {**_searchset([_fgm_flag()], _UNFILTERED), **extra}
+    with pytest.raises(ValueError):
+        fhir_bundle_to_internal(bundle, requested_code="NRAF")
+
+
+def test_complete_result_with_a_total_reports_not_present():
+    bundle = {**_searchset([_fgm_flag()], _UNFILTERED), "total": 1}
+    assert fhir_bundle_to_internal(bundle)["flag"]["present"] is False
