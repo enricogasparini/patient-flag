@@ -29,9 +29,9 @@ import requests
 from fastapi import FastAPI, HTTPException
 
 from .client import PatientFlagsClient
-from .codes import KNOWN_FLAG_CODES, NRAF_CODE
+from .codes import NRAF_CODE
 from .config import INT_BASE_URL, PROD_BASE_URL, SANDBOX_BASE_URL
-from .fhir_to_internal import fhir_bundle_to_internal
+from .fhir_to_internal import UnsupportedFlagTypeError, fhir_bundle_to_internal
 from .models import InternalRecord
 from .nhs import is_valid_nhs_number
 
@@ -98,16 +98,16 @@ def get_patient_flag(nhs_number: str, code: str = NRAF_CODE) -> InternalRecord:
     """Return the internal Reasonable Adjustment Flag record for a patient.
 
     :param nhs_number: 10-digit NHS number (sandbox test patient, e.g. 9449306753).
-    :param code: flag category code; defaults to NRAF (Reasonable Adjustment).
+    :param code: flag category code; only NRAF (Reasonable Adjustment) is supported.
     """
     if not is_valid_nhs_number(nhs_number):
         raise HTTPException(
             status_code=422, detail="nhs_number must be a valid 10-digit NHS number"
         )
-    if code not in KNOWN_FLAG_CODES:
+    if code != NRAF_CODE:  # the converter reads NRAF only
         raise HTTPException(
             status_code=422,
-            detail=f"code must be one of {sorted(KNOWN_FLAG_CODES)}",
+            detail=f"code must be {NRAF_CODE}; this service cannot read other flag types",
         )
 
     try:
@@ -130,7 +130,13 @@ def get_patient_flag(nhs_number: str, code: str = NRAF_CODE) -> InternalRecord:
         logger.warning("Upstream returned an OperationOutcome for a patient-flags read")
         raise HTTPException(status_code=502, detail="upstream patient-flags request failed")
 
-    return fhir_bundle_to_internal(bundle)
+    try:
+        return fhir_bundle_to_internal(bundle)
+    except UnsupportedFlagTypeError as exc:
+        logger.warning("Upstream returned a Bundle for another flag type")
+        raise HTTPException(
+            status_code=502, detail="upstream patient-flags request failed"
+        ) from exc
 
 
 def run() -> None:

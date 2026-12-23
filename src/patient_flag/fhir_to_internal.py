@@ -29,6 +29,7 @@ gracefully against evolving sandbox payloads.
 from __future__ import annotations
 
 from collections.abc import Collection
+from urllib.parse import parse_qs, urlsplit
 
 from .codes import (
     ADJUSTMENT_CATEGORY_SYSTEM,
@@ -49,6 +50,10 @@ from .models import (
     Provenance,
     SupportingResource,
 )
+
+
+class UnsupportedFlagTypeError(ValueError):
+    """The Bundle is about another flag type, so it cannot say whether NRAF is present."""
 
 
 def _strip_reference(reference: str) -> str:
@@ -151,6 +156,23 @@ def _flag_detail_refs(flag: FHIRResource) -> dict[str, str | None]:
     return refs
 
 
+def _covers_nraf(bundle: FHIRResource) -> bool:
+    """True if a Bundle without an NRAF indicator shows that the patient has none.
+
+    A search for another flag type (e.g. ``code=FGM``) says nothing about NRAF. The
+    ``self`` link records what the search asked for. Without that link, resources
+    for another flag type mean the Bundle cannot be trusted to cover NRAF.
+    """
+    for link in bundle.get("link", []) or []:
+        if link.get("relation") == "self" and link.get("url"):
+            codes = parse_qs(urlsplit(link["url"]).query).get("code")
+            return codes is None or NRAF_CODE in codes
+    return not any(
+        _belongs_to_other_flag(entry.get("resource") or {})
+        for entry in bundle.get("entry", []) or []
+    )
+
+
 def _find_indicator_flag(bundle: FHIRResource) -> FHIRResource | None:
     """The indicator is the NRAF-coded Flag (preferring one with flag-detail refs)."""
     candidate = None
@@ -230,11 +252,19 @@ def fhir_bundle_to_internal(bundle: FHIRResource) -> InternalRecord:
     present the result reports ``flag.present == False`` with empty lists, which
     is the meaningful "no reasonable adjustment recorded" signal for downstream
     systems.
+
+    :raises ValueError: if the input is not a FHIR Bundle.
+    :raises UnsupportedFlagTypeError: if the Bundle is about another flag type, so
+        it cannot say whether the patient has an NRAF flag.
     """
     if not bundle or bundle.get("resourceType") != "Bundle":
         raise ValueError("Expected a FHIR Bundle resource")
 
     indicator = _find_indicator_flag(bundle)
+    if indicator is None and not _covers_nraf(bundle):
+        raise UnsupportedFlagTypeError(
+            "The Bundle is about another flag type; this converter reads NRAF only"
+        )
 
     nhs_number: str | None = _subject_nhs_number(indicator) if indicator else None
 

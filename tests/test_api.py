@@ -6,7 +6,9 @@ service's behaviour (validation, happy path, redacted error mapping).
 
 import json
 from pathlib import Path
+from unittest.mock import MagicMock
 
+import pytest
 import requests
 from fastapi.testclient import TestClient
 
@@ -128,3 +130,31 @@ def test_access_log_filter_redacts_nhs_number_in_tuple_args():
     assert f.filter(record) is True
     assert "9449306753" not in record.getMessage()
     assert "[REDACTED]" in record.getMessage()
+
+
+@pytest.mark.parametrize("code", ["FGM", "CP-IS"])
+def test_refuses_flag_types_the_converter_cannot_read(monkeypatch, code):
+    # The converter only reads NRAF, so answering for another flag type would always
+    # say "not present", even for a patient who has that flag.
+    upstream = MagicMock()
+    monkeypatch.setattr(api._client, "get_patient_flags", upstream)
+
+    resp = client.get("/patient-flag/9449306753", params={"code": code})
+
+    assert resp.status_code == 422
+    assert "NRAF" in resp.json()["detail"]
+    upstream.assert_not_called()
+
+
+def test_upstream_bundle_for_another_flag_type_mapped_to_502(monkeypatch):
+    bundle = {
+        "resourceType": "Bundle",
+        "type": "searchset",
+        "link": [{"relation": "self", "url": "https://x.test/PatientFlag?code=FGM"}],
+        "entry": [],
+    }
+    monkeypatch.setattr(api._client, "get_patient_flags", lambda *a, **k: bundle)
+
+    resp = client.get("/patient-flag/9449306753")
+    assert resp.status_code == 502
+    assert resp.json()["detail"] == "upstream patient-flags request failed"

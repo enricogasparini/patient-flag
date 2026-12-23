@@ -15,7 +15,7 @@ from patient_flag.codes import (
     PATIENT_FLAG_CATEGORY_SYSTEM,
     SNOMED_SYSTEM,
 )
-from patient_flag.fhir_to_internal import fhir_bundle_to_internal
+from patient_flag.fhir_to_internal import UnsupportedFlagTypeError, fhir_bundle_to_internal
 
 FIXTURE = Path(__file__).parent / "fixtures" / "nraf_bundle.json"
 
@@ -325,3 +325,47 @@ def test_condition_with_both_ra_and_snomed_codes_is_impairment():
     assert len(out["impairments"]) == 1
     assert out["conditions"] == []
     assert out["impairments"][0]["code"]["code"] == "6"
+
+
+# --- bundles that cannot say whether an NRAF flag exists ---------------------
+
+
+def _searchset(entries, self_url=None):
+    bundle = {"resourceType": "Bundle", "type": "searchset", "entry": entries}
+    if self_url:
+        bundle["link"] = [{"relation": "self", "url": self_url}]
+    return bundle
+
+
+def _fgm_flag():
+    fgm = {"coding": [{"system": PATIENT_FLAG_CATEGORY_SYSTEM, "code": "FGM"}]}
+    return _flag(PATIENT_FLAG_CATEGORY_SYSTEM, "FGM", categories=[fgm], fid="fgm")
+
+
+@pytest.mark.parametrize("code", ["FGM", "CP-IS"])
+@pytest.mark.parametrize("with_entry", [True, False])
+def test_search_for_another_flag_type_is_refused(code, with_entry):
+    # The search never asked about NRAF, so "not present" would be a false negative.
+    entries = [_fgm_flag()] if with_entry else []
+    url = f"https://x.test/PatientFlag?code={code}&patient=9449306753"
+    with pytest.raises(UnsupportedFlagTypeError) as exc:
+        fhir_bundle_to_internal(_searchset(entries, url))
+    assert "9449306753" not in str(exc.value)
+
+
+def test_other_flag_type_without_self_link_is_refused():
+    # Nothing says which flag types the search covered.
+    with pytest.raises(UnsupportedFlagTypeError):
+        fhir_bundle_to_internal(_searchset([_fgm_flag()]))
+
+
+def test_unfiltered_search_with_only_another_flag_reports_not_present():
+    # An unfiltered search covers every flag type, so NRAF really is absent.
+    url = "https://x.test/PatientFlag?patient=9449306753"
+    out = fhir_bundle_to_internal(_searchset([_fgm_flag()], url))
+    assert out["flag"]["present"] is False
+
+
+def test_nraf_search_with_no_match_reports_not_present():
+    url = "https://x.test/PatientFlag?code=NRAF&patient=9449306753"
+    assert fhir_bundle_to_internal(_searchset([], url))["flag"]["present"] is False

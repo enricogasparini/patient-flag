@@ -2,8 +2,10 @@
 
 import json
 from pathlib import Path
+from unittest.mock import MagicMock
 
 import pytest
+import requests
 
 from patient_flag import cli
 
@@ -47,3 +49,79 @@ def test_live_path_uses_client(monkeypatch, capsys):
     rc = cli.main(["9449306753"])
     assert rc == 0
     assert json.loads(capsys.readouterr().out)["nhsNumber"] == "9449306753"
+
+
+@pytest.mark.parametrize("code", ["FGM", "CP-IS", "BOGUS"])
+def test_refuses_codes_the_converter_cannot_read(monkeypatch, capsys, code):
+    upstream = MagicMock()
+    monkeypatch.setattr(cli.PatientFlagsClient, "get_patient_flags", upstream)
+
+    with pytest.raises(SystemExit) as exc:
+        cli.main(["9449306753", "--code", code])
+
+    assert exc.value.code != 0
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert "--code must be NRAF" in captured.err
+    upstream.assert_not_called()
+
+
+def test_from_file_refuses_bundle_for_another_flag_type(tmp_path, capsys):
+    path = tmp_path / "fgm.json"
+    path.write_text(
+        json.dumps(
+            {
+                "resourceType": "Bundle",
+                "type": "searchset",
+                "link": [
+                    {
+                        "relation": "self",
+                        "url": "https://x.test/PatientFlag?code=FGM&patient=9449306753",
+                    }
+                ],
+                "entry": [],
+            }
+        )
+    )
+    rc = cli.main(["--from-file", str(path), "--raw"])
+
+    assert rc == 1
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert "another flag type" in captured.err
+    assert "9449306753" not in captured.err
+
+
+def _http_error() -> requests.HTTPError:
+    response = requests.Response()
+    response.status_code = 400
+    return requests.HTTPError(
+        "400 Client Error for url: https://x.test/PatientFlag?patient=9449306753",
+        response=response,
+    )
+
+
+@pytest.mark.parametrize(
+    ("error", "expected"),
+    [
+        (_http_error(), "HTTP status 400"),
+        (requests.ConnectionError("https://x.test/PatientFlag?patient=9449306753"), "reach"),
+        (requests.ReadTimeout("https://x.test/PatientFlag?patient=9449306753"), "timed out"),
+        (requests.ConnectTimeout("https://x.test/PatientFlag?patient=9449306753"), "timed out"),
+        (requests.RequestException("https://x.test/PatientFlag?patient=9449306753"), "failed"),
+    ],
+)
+def test_failed_call_prints_short_error_without_nhs_number(monkeypatch, capsys, error, expected):
+    monkeypatch.setattr(
+        cli.PatientFlagsClient, "get_patient_flags", MagicMock(side_effect=error)
+    )
+
+    rc = cli.main(["9449306753"])
+
+    assert rc == 1
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert expected in captured.err
+    assert "9449306753" not in captured.err
+    assert "https://" not in captured.err
+    assert "Traceback" not in captured.err
