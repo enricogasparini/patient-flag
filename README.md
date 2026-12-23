@@ -118,7 +118,7 @@ ra-flag 9449306753 --code FGM
 
 You must supply either an NHS number or `--from-file`. If the response body is a FHIR `OperationOutcome` (an error), the CLI prints it to stderr and exits with code 1.
 
-If the service returns a 4xx or 5xx status, or the network fails, the CLI stops with a Python stack trace instead. That trace contains the NHS number.
+If the service returns a 4xx or 5xx status, or the network fails, the CLI stops with a Python stack trace instead. That trace can contain the NHS number.
 
 ### HTTP service: `ra-flag-api`
 
