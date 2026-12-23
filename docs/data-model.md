@@ -1,26 +1,20 @@
-# Reasonable Adjustment Flag — data model and converter mapping
-
-This document explains the National Reasonable Adjustments Flag (NRAF) data model
-as carried by the NHS England **Patient Flags Service - FHIR API** (FHIR R4,
-UK Core based), and the exact mapping this converter applies in both directions:
-FHIR Bundle to internal JSON ([`fhir_to_internal.py`](../src/patient_flag/fhir_to_internal.py))
-and internal JSON to a FHIR transaction Bundle
-([`internal_to_fhir.py`](../src/patient_flag/internal_to_fhir.py)). The shared
-constants live in [`codes.py`](../src/patient_flag/codes.py) and the internal
-shapes in [`models.py`](../src/patient_flag/models.py).
-
-It is the companion to the repository [README](../README.md). Where the
-proof-of-concept (POC) simplifies relative to a production integration, this is
-flagged explicitly.
-
-> Scope and provenance of facts. The structural mapping here is grounded in the
-> repository code, the fixtures under [`tests/fixtures/`](../tests/fixtures/), and
-> the OpenAPI specification at
-> [`reference/patient-flags-api-oas.json`](../reference/patient-flags-api-oas.json).
-> The legacy STU3 "Reasonable Adjustment Flag - FHIR API" is retired and
-> superseded; this document describes only the R4 Patient Flags Service.
-
 ---
+type: reference
+audience: Developers using or extending the converter, to look up how each FHIR element maps to the internal JSON and back
+---
+
+# Reasonable Adjustment Flag: data model and converter mapping
+
+This page covers the National Reasonable Adjustments Flag (NRAF) data model in the NHS England **Patient Flags Service - FHIR API** (FHIR R4, based on UK Core, the UK's shared FHIR profiles). It gives the exact mapping that this converter applies in both directions. Where the proof of concept (POC) does less than production needs, the text says so.
+
+The facts come from the repository code, the [test fixtures](../tests/fixtures/) and the [OpenAPI specification](../reference/patient-flags-api-oas.json) (OAS). Points marked "seen live" come from calls to the open sandbox on 23 December 2026.
+
+| Module | Holds |
+|---|---|
+| [`fhir_to_internal.py`](../src/patient_flag/fhir_to_internal.py) | FHIR Bundle to internal JSON (read) |
+| [`internal_to_fhir.py`](../src/patient_flag/internal_to_fhir.py) | Internal JSON to a FHIR transaction Bundle (write) |
+| [`codes.py`](../src/patient_flag/codes.py) | Shared constants: code systems, profiles and category codes |
+| [`models.py`](../src/patient_flag/models.py) | The internal shapes |
 
 ## Contents
 
@@ -29,137 +23,87 @@ flagged explicitly.
 - [Code systems and England profiles](#code-systems-and-england-profiles)
 - [Free text: extensions, FlagNotes and note\[\]](#free-text-extensions-flagnotes-and-note)
 - [Contained Provenance](#contained-provenance)
-- [The two well-known SNOMED codes](#the-two-well-known-snomed-codes)
+- [Well-known SNOMED codes](#well-known-snomed-codes)
 - [The internal JSON schema, field by field](#the-internal-json-schema-field-by-field)
 - [Read: classification rules](#read-classification-rules)
 - [Write: the create-payload shape](#write-the-create-payload-shape)
 - [Round-trip guarantee and its limits](#round-trip-guarantee-and-its-limits)
 
----
-
 ## The flag as four parts
 
-A single patient's reasonable-adjustment record is returned by `GET /PatientFlag`
-as a FHIR `searchset` Bundle. It is not one resource but a small graph of
-resources of two FHIR types (`Flag` and `Condition`), distinguished by their code
-systems and categories. There are four logical parts:
+`GET /PatientFlag` returns a patient's reasonable-adjustment record as a FHIR `searchset` Bundle. The record is a small graph of `Flag` and `Condition` resources, which divide into these logical parts:
 
 | Part | FHIR resource type | Cardinality | Purpose |
 |---|---|---|---|
-| **Indicator Flag** | `Flag` | exactly one | The NRAF flag itself: asserts that the patient requires reasonable adjustments. Carries `flag-detail` cross-references to its parts and (optionally) free-text flag notes. |
-| **Adjustment Flag** | `Flag` | zero or more | A specific adjustment to make, categorised against `RA-AdjustmentCategory` and coded with SNOMED CT, with optional supporting comment. |
-| **Impairment Condition** | `Condition` | zero or more | An impairment, coded against `RA-ConditionCode`. Optional — a patient may choose "prefer not to say". |
-| **Underlying Condition** | `Condition` | zero or more | An underlying clinical condition, coded with SNOMED CT. |
+| **Indicator Flag** | `Flag` | Exactly one | The NRAF flag itself. It asserts that the patient requires reasonable adjustments. It has `flag-detail` cross-references to its parts and, optionally, free-text flag notes |
+| **Adjustment Flag** | `Flag` | Zero or more | A specific adjustment to make, with an `RA-AdjustmentCategory` category, a SNOMED CT (clinical terms) code and an optional supporting comment |
+| **Impairment Condition** | `Condition` | Zero or more | An impairment, coded against `RA-ConditionCode`. Optional, because a patient may choose "prefer not to say" |
+| **Underlying Condition** | `Condition` | Zero or more | An underlying clinical condition, coded with SNOMED CT |
 
-The OAS describes the same structure: "Reasonable Adjustment Flag consists of the
-flag itself ... Supporting resources are optionally included to provide details of
-adjustments, impairments and underlying conditions."
-
-Note the asymmetry that drives all the classification logic below: **two of the
-four parts are `Flag` resources** (indicator and adjustment) and **two are
-`Condition` resources** (impairment and underlying condition). Resource type alone
-cannot tell them apart; the code system and category are required.
-
----
+Resource type alone cannot tell the parts apart, because the indicator and the adjustment are both `Flag` resources, and the other two are both `Condition` resources. The converter also needs the code system and category.
 
 ## Structural identification
 
-Each part is identified structurally — resource type plus code system plus
-category — never by position or id. This is stable across both the live sandbox
-response ([`nraf_bundle.json`](../tests/fixtures/nraf_bundle.json)) and the OAS
-example ([`oas_nraf_example.json`](../tests/fixtures/oas_nraf_example.json)), which
-order their entries differently.
+The converter identifies each part by resource type, code system and category, and never by position or id. This works for both the [live sandbox response](../tests/fixtures/nraf_bundle.json) and the [OAS example](../tests/fixtures/oas_nraf_example.json), which order their entries differently.
 
-| Part | Resource type | Distinguishing signal |
-|---|---|---|
-| Indicator Flag | `Flag` | `code.coding[]` contains a `PatientFlagCategory` coding with `code = NRAF`; preferentially the one carrying `flag-detail` extensions |
-| Adjustment Flag | `Flag` | `category[]` contains an `RA-AdjustmentCategory` coding |
-| Impairment Condition | `Condition` | `code.coding[]` contains an `RA-ConditionCode` coding |
-| Underlying Condition | `Condition` | `Condition` with no `RA-ConditionCode` coding (the residual case) |
+| Part | Resource type | Distinguishing signal | Read helper |
+|---|---|---|---|
+| Indicator Flag | `Flag` | `code.coding[]` has a `PatientFlagCategory` coding with `code = NRAF`. The converter prefers a Flag that has `flag-detail` extensions | `_find_indicator_flag` |
+| Adjustment Flag | `Flag` | `category[]` has an `RA-AdjustmentCategory` coding | `_category_code(resource, ADJUSTMENT_CATEGORY_SYSTEM)` |
+| Impairment Condition | `Condition` | `code.coding[]` has an `RA-ConditionCode` coding | `_first_coding(resource.code, CONDITION_CODE_SYSTEM)` |
+| Underlying Condition | `Condition` | No `RA-ConditionCode` coding | None. It is what remains |
 
-The indicator Flag and the adjustment Flag both also carry the `NRAF`
-`PatientFlagCategory` in their `category[]`; the difference is that the indicator
-puts `NRAF` in its **`code`** while an adjustment puts `NRAF` in its **`category`**
-and uses an `RA-AdjustmentCategory` coding to mark itself as an adjustment.
-
-The relevant read-side helpers:
-
-- `_find_indicator_flag` — selects the NRAF-coded `Flag`, preferring one whose
-  `flag-detail` extensions enumerate its parts.
-- `_category_code(resource, ADJUSTMENT_CATEGORY_SYSTEM)` — true only for a genuine
-  adjustment.
-- `_first_coding(resource.code, CONDITION_CODE_SYSTEM)` — true only for an
-  impairment.
-
----
+The indicator and the adjustment both have `NRAF` in their **`category`**. Only the indicator also has `NRAF` in its **`code`**, and only an adjustment has an `RA-AdjustmentCategory` coding.
 
 ## Code systems and England profiles
 
-All system URIs are defined once in [`codes.py`](../src/patient_flag/codes.py).
+`codes.py` defines every system URI once.
 
 ### Code systems
 
 | Constant | URI | Used by |
 |---|---|---|
-| `SNOMED_SYSTEM` | `https://snomed.info/sct` | Adjustment SNOMED codes; underlying-condition codes |
-| `SNOMED_SYSTEM_CANONICAL` | `http://snomed.info/sct` | The canonical HL7 form — accepted on read |
-| `PATIENT_FLAG_CATEGORY_SYSTEM` | `https://fhir.nhs.uk/England/CodeSystem/PatientFlagCategory` | Flag category/code: `NRAF`, `FGM`, `CP-IS` |
-| `ADJUSTMENT_CATEGORY_SYSTEM` | `https://fhir.nhs.uk/England/CodeSystem/RA-AdjustmentCategory` | Adjustment category, e.g. `001` Communication support |
-| `CONDITION_CODE_SYSTEM` | `https://fhir.nhs.uk/England/CodeSystem/RA-ConditionCode` | Impairment code, e.g. `6` Memory, `7` Mental health |
-| `DATA_OPERATION_SYSTEM` | `http://terminology.hl7.org/CodeSystem/v3-DataOperation` | Provenance `activity` (`CREATE`) |
+| `SNOMED_SYSTEM` | `https://snomed.info/sct` | Adjustment and underlying-condition codes |
+| `SNOMED_SYSTEM_CANONICAL` | `http://snomed.info/sct` | The canonical HL7 form, which the read converter also accepts |
+| `PATIENT_FLAG_CATEGORY_SYSTEM` | `https://fhir.nhs.uk/England/CodeSystem/PatientFlagCategory` | Flag category and code: `NRAF`, `FGM`, `CP-IS` |
+| `ADJUSTMENT_CATEGORY_SYSTEM` | `https://fhir.nhs.uk/England/CodeSystem/RA-AdjustmentCategory` | Adjustment category, such as `001` Communication support or `003` Requires specific contact method |
+| `CONDITION_CODE_SYSTEM` | `https://fhir.nhs.uk/England/CodeSystem/RA-ConditionCode` | Impairment code, such as `6` Memory or `7` Mental health |
+| `DATA_OPERATION_SYSTEM` | `http://terminology.hl7.org/CodeSystem/v3-DataOperation` | Provenance `activity` (`CREATE` by default) |
 | `CONDITION_CLINICAL_SYSTEM` | `http://terminology.hl7.org/CodeSystem/condition-clinical` | Condition `clinicalStatus` (`active`) |
 
-**SNOMED http vs https.** NHS England's Patient Flags API emits and accepts the
-**https** form (`https://snomed.info/sct`); the canonical HL7 FHIR URI is the
-**http** form. The read converter matches **both** via the `SNOMED_SYSTEMS`
-frozenset, so a coding under either URI is recognised. The write converter emits
-whatever `system` the internal record supplies verbatim (see `_coding`); it does
-not normalise. Callers should prefer the https form to match the live API.
+The SNOMED URI has two forms in use:
+
+- **NHS England's API uses the `https` form.** Every OAS response example has it, although the `POST /Flag` request example has the canonical `http` form.
+- **The read converter accepts both**, through the `SNOMED_SYSTEMS` constant.
+- **The write converter does not normalise.** It writes whatever `system` the internal record supplies (see `_coding`). Callers should prefer the `https` form, to match the live API.
 
 ### England profiles
 
-Each written resource declares the relevant England R4 profile in
-`meta.profile[]`:
+Each written resource declares its England R4 profile in `meta.profile[]`. All the URIs start with `https://fhir.nhs.uk/England/StructureDefinition/`.
 
-| Constant | Profile URI | Applied to |
+| Constant | Profile | Applied to |
 |---|---|---|
-| `PROFILE_PATIENT_FLAG` | `.../England-PatientFlag` | Indicator Flag |
-| `PROFILE_ADJUSTMENT` | `.../England-Flag-PatientFlag-Adjustment` | Adjustment Flag |
-| `PROFILE_CONDITION` | `.../England-Condition-Flag` | Impairment and underlying-condition Condition |
-
-(All under `https://fhir.nhs.uk/England/StructureDefinition/`.) The fourth England
-profile, `England-Provenance-Flag`, governs the contained Provenance; the converter
-builds a Provenance that matches the example shape but does not currently stamp the
-`England-Provenance-Flag` profile on it — a POC simplification.
-
----
+| `PROFILE_PATIENT_FLAG` | `England-PatientFlag` | Indicator Flag |
+| `PROFILE_ADJUSTMENT` | `England-Flag-PatientFlag-Adjustment` | Adjustment Flag |
+| `PROFILE_CONDITION` | `England-Condition-Flag` | Impairment and underlying-condition `Condition` |
+| None | `England-Provenance-Flag` | The contained Provenance. The converter matches the example shape but does not declare this profile, which is a POC simplification |
 
 ## Free text: extensions, FlagNotes and note[]
 
-Free text attaches **differently depending on the resource type**, and the
-converter mirrors this in both directions.
+Free text attaches **differently for each resource type**, and the converter follows this in both directions.
 
-- **`Flag` resources** (indicator and adjustment) carry free text in the
-  **`Extension-FlagNotes`** annotation extension
-  (`https://fhir.nhs.uk/England/StructureDefinition/Extension-FlagNotes`), whose
-  `valueAnnotation` holds `text` and `authorString`.
-- **`Condition` resources** (impairment and underlying condition) carry free text
-  in the standard FHIR **`note[]`** element (each entry has `text` and
-  `authorString`).
+| Resource | Parts | Element | Holds |
+|---|---|---|---|
+| `Flag` | Indicator and adjustment | The **`Extension-FlagNotes`** extension (`https://fhir.nhs.uk/England/StructureDefinition/Extension-FlagNotes`) | `valueAnnotation`, with `text` and `authorString` |
+| `Condition` | Impairment and underlying condition | The standard FHIR **`note[]`** element | `text` and `authorString` in each entry |
 
-The indicator Flag also carries the **`flag-detail`** extension
-(`http://hl7.org/fhir/StructureDefinition/flag-detail`) once per part, each with a
-`valueReference` whose `reference` points at a part and whose `type` is one of
-`Adjustment`, `Condition` or `Impairment`. On read, `_flag_detail_refs` parses
-these references (handling `urn:uuid:<id>`, `ResourceType/<id>` and bare `<id>`
-forms) and they are used only to **identify** the indicator; the actual parts are
-still classified structurally from the bundle entries. On write the converter does
-**not** emit `flag-detail` cross-references — the server associates the resources
-within the transaction (a deliberate simplification matching the OAS create
-example).
+The indicator Flag also has one **`flag-detail`** extension (`http://hl7.org/fhir/StructureDefinition/flag-detail`) for each part. Its `valueReference` has a `reference` that points at the part, and a `type` of `Adjustment`, `Condition` or `Impairment`.
+
+- **On read**, `_flag_detail_refs` parses the references in the forms `urn:uuid:<id>`, `ResourceType/<id>` and bare `<id>`. The converter uses them only to **identify** the indicator, and still classifies the parts by structure.
+- **On write**, the converter does not emit `flag-detail`. The server associates the resources within the transaction, which matches the OAS create example.
 
 ```json
-// Adjustment free text — Extension-FlagNotes on a Flag
+// Adjustment free text: Extension-FlagNotes on a Flag
 "extension": [
   {
     "url": "https://fhir.nhs.uk/England/StructureDefinition/Extension-FlagNotes",
@@ -169,19 +113,15 @@ example).
 ```
 
 ```json
-// Condition free text — FHIR note[]
+// Condition free text: FHIR note[]
 "note": [
   { "text": "This is a note about the Underlying Condition", "authorString": "authorString" }
 ]
 ```
 
----
-
 ## Contained Provenance
 
-Every part carries a **contained** `Provenance` recording who asserted it, on
-behalf of which organisation, and when. It is `contained` (an in-line resource)
-with `target: [{ "reference": "#" }]` pointing at the containing resource.
+Every part in the API has a **contained** `Provenance` that records who asserted it, for which organisation, and when. It sits inside the resource, and its `target` of `[{ "reference": "#" }]` points at that resource.
 
 ```json
 "contained": [
@@ -199,93 +139,76 @@ with `target: [{ "reference": "#" }]` pointing at the containing resource.
 ]
 ```
 
-On read, `_extract_provenance` flattens the first contained `Provenance` into the
-internal `provenance` object: `recorded`, `recordedBy` (from `agent[0].who.display`),
-`organisation` (from `agent[0].onBehalfOf.display`) and `activity` (the activity
-coding's `code`). On write, `_contained_provenance` rebuilds it but **never
-fabricates an author**: an absent `recordedBy`/`organisation` is left absent rather
-than invented, and the `activity` is always written as `CREATE` for a create
-transaction.
+On read, `_extract_provenance` flattens the first contained `Provenance`. On write, `_contained_provenance` rebuilds it.
 
----
+| Internal field | FHIR source on read | When the record omits it on write |
+|---|---|---|
+| `recorded` | `recorded` | Set to the current UTC time, because the API rejects a `Provenance` without it |
+| `recordedBy` | `agent[0].who.display` | Left out. The converter **never invents an author** |
+| `organisation` | `agent[0].onBehalfOf.display` | Left out |
+| `activity` | `code` of the first `activity` coding | Set to `CREATE`. The converter keeps a supplied code, and writes it in upper case |
 
-## The two well-known SNOMED codes
+If the record supplies no provenance at all, the converter writes no `contained` element. See [how the sandbox treats that Bundle](#what-the-sandbox-needs-beyond-the-converter).
 
-Two SNOMED CT concepts have special meaning in this model.
+## Well-known SNOMED codes
 
-- **`1326341000000105`** — "Impairment with substantial and long-term adverse
-  effect on the ability to carry out normal day-to-day activities (Equality Act
-  2010)". This is **auto-asserted by the indicator Flag**: its presence is the
-  legal meaning of "this patient requires reasonable adjustments". A calling system
-  does not need to supply it; raising the NRAF indicator carries this assertion.
+| Concept | Meaning | Who applies it |
+|---|---|---|
+| **`1326341000000105`** | "Impairment with substantial and long-term adverse effect on the ability to carry out normal day-to-day activities (Equality Act 2010)" | The indicator Flag **asserts this automatically**. It is the legal meaning of "this patient requires reasonable adjustments", so a calling system does not need to supply it |
+| **`1108111000000107`** | "Requires reasonable adjustment for health and care access (Equality Act 2010)" | The **fallback adjustment code**, for when no more specific SNOMED code exists. The OAS reference data lists it under adjustment category `011` "Bespoke Reasonable adjustments" |
 
-- **`1108111000000107`** — "Requires reasonable adjustment for health and care
-  access (Equality Act 2010)". This is the **fallback adjustment code** used where
-  no more specific SNOMED code exists for the adjustment required. It appears in
-  the OAS reference data under adjustment category `011` "Bespoke Reasonable
-  adjustments".
-
-> POC note. This converter does **not** hard-code or auto-inject either concept.
-> The indicator Flag it builds asserts NRAF via the `PatientFlagCategory` code; it
-> does not add a `1326341000000105` coding. Adjustment codes (including the
-> `1108111000000107` fallback) are passed through verbatim from the internal
-> record. Auto-assertion of `1326341000000105` and fallback selection of
-> `1108111000000107` are server-side / source-system responsibilities that a
-> production implementation must honour.
-
----
+This converter adds neither concept. Its indicator Flag asserts NRAF through the `PatientFlagCategory` code only, and it copies adjustment codes from the internal record unchanged. The server or the source system must apply both codes, and a production version must honour that.
 
 ## The internal JSON schema, field by field
 
-The internal representation is the contract between this service and the systems
-that consume reasonable-adjustment data. It is defined as `TypedDict`s in
-[`models.py`](../src/patient_flag/models.py), all `total=False` because — on the
-write path — everything except `nhsNumber` is optional.
+The internal JSON is the contract with the systems that consume reasonable-adjustment data. [`models.py`](../src/patient_flag/models.py) defines it as `TypedDict` classes. All use `total=False`, because the write converter needs only `nhsNumber`.
 
 ### `InternalRecord` (top level)
 
 | Field | Type | Read | Write | Notes |
 |---|---|---|---|---|
-| `nhsNumber` | `str \| null` | from the bundle subject reference | **required** | The bare NHS number, stripped from the PDS Patient reference |
-| `flag` | `FlagSummary` | always present | optional | The indicator summary |
-| `adjustments` | `Adjustment[]` | always present (possibly empty) | optional | |
-| `impairments` | `SupportingResource[]` | always present (possibly empty) | optional | |
-| `conditions` | `SupportingResource[]` | always present (possibly empty) | optional | Underlying conditions |
-| `provenance` | `Provenance \| null` | not emitted on read | optional | Record-level **default** provenance applied to any part lacking its own (write only) |
+| `nhsNumber` | `str \| null` | From a resource's subject reference. `null` when no NRAF resource has one | **Required** | The bare NHS number, taken from the PDS (Personal Demographics Service) patient reference |
+| `flag` | `FlagSummary` | Always present | Optional | The indicator summary |
+| `adjustments` | `Adjustment[]` | Always present, possibly empty | Optional | Adjustments |
+| `impairments` | `SupportingResource[]` | Always present, possibly empty | Optional | Impairments |
+| `conditions` | `SupportingResource[]` | Always present, possibly empty | Optional | Underlying conditions |
+| `provenance` | `Provenance \| null` | Not emitted | Optional | The record-level **default**, for any part without its own |
 
 ### `FlagSummary`
 
+On write, the converter uses only `status`, `notes` and `provenance` from this object.
+
 | Field | Type | Meaning |
 |---|---|---|
-| `present` | `bool` | `true` when an NRAF indicator was found; `false` is the meaningful "no reasonable adjustment recorded" signal |
-| `flagId` | `str \| null` | The indicator Flag's `id` |
-| `status` | `str \| null` | FHIR Flag `status`, e.g. `active` |
-| `category` | `str \| null` | The flag category code, e.g. `NRAF` |
-| `categoryDisplay` | `str \| null` | Its display |
+| `present` | `bool` | `true` when the Bundle has an NRAF indicator. `false` means "no reasonable adjustment recorded", but only if you [requested NRAF or an unfiltered read](#why-the-converter-skips-fgm-and-cp-is-resources). An inactive flag also gives `true`, so read `status` too |
+| `flagId` | `str \| null` | The `id` of the indicator Flag |
+| `status` | `str \| null` | FHIR Flag `status`, such as `active`. Defaults to `active` on write |
+| `category` | `str \| null` | The flag category code, `NRAF` |
+| `categoryDisplay` | `str \| null` | The display text of the category |
 | `lastUpdated` | `str \| null` | From `meta.lastUpdated` |
-| `notes` | `Note[]` | Indicator's Extension-FlagNotes |
-| `provenance` | `Provenance \| null` | Indicator's contained Provenance |
+| `notes` | `Note[]` | The indicator's `Extension-FlagNotes` |
+| `provenance` | `Provenance \| null` | The indicator's contained Provenance |
 
 ### `Adjustment`
 
 | Field | Type | Meaning |
 |---|---|---|
 | `id` | `str \| null` | Resource id (read only) |
-| `status` | `str \| null` | Flag status; defaults to `active` on write |
-| `categoryCode` | `str \| null` | `RA-AdjustmentCategory` code, e.g. `001` |
-| `categoryDisplay` | `str \| null` | Its display |
+| `status` | `str \| null` | Flag status. Defaults to `active` on write |
+| `categoryCode` | `str \| null` | `RA-AdjustmentCategory` code, such as `001` |
+| `categoryDisplay` | `str \| null` | The display text of the category |
 | `code` | `Coding \| null` | The SNOMED adjustment code |
-| `notes` | `Note[]` | Extension-FlagNotes free text |
-| `provenance` | `Provenance \| null` | Per-resource provenance (write: overrides the record default) |
+| `notes` | `Note[]` | `Extension-FlagNotes` free text |
+| `provenance` | `Provenance \| null` | Provenance for this resource. On write it overrides the record default |
 
 ### `SupportingResource` (impairment or underlying condition)
 
 | Field | Type | Meaning |
 |---|---|---|
 | `id` | `str \| null` | Resource id (read only) |
-| `code` | `Coding \| null` | `RA-ConditionCode` for an impairment; SNOMED for an underlying condition |
+| `code` | `Coding \| null` | `RA-ConditionCode` for an impairment, or SNOMED for an underlying condition |
 | `notes` | `Note[]` | FHIR `note[]` free text |
-| `provenance` | `Provenance \| null` | Per-resource provenance |
+| `provenance` | `Provenance \| null` | As for an adjustment |
 
 ### `Coding`, `Note`, `Provenance`
 
@@ -295,100 +218,53 @@ Note        = { text: str|null, author: str|null }     // author maps to FHIR au
 Provenance  = { recorded: str|null, recordedBy: str|null, organisation: str|null, activity: str|null }
 ```
 
-### A complete read output
-
-```json
-{
-  "nhsNumber": "9449306753",
-  "flag": {
-    "present": true,
-    "flagId": "40ae1d57-746f-4188-a681-17b3bb6b69dd",
-    "status": "active",
-    "category": "NRAF",
-    "categoryDisplay": "National Reasonable Adjustments Flag",
-    "lastUpdated": "2025-01-01T01:10:10+00:00",
-    "notes": [{ "text": "A unicode Ǝ string ñ", "author": "authorString" }],
-    "provenance": { "recorded": "2018-07-24T10:05:33+00:00", "recordedBy": "Some user", "organisation": "Some Org", "activity": "CREATE" }
-  },
-  "adjustments": [
-    {
-      "id": "0630ada4-7e35-49b5-af7b-926a3a937820",
-      "status": "active",
-      "categoryCode": "001",
-      "categoryDisplay": "Communication support",
-      "code": { "system": "https://snomed.info/sct", "code": "520491000000109", "display": "Preferred method of communication: written" },
-      "notes": [],
-      "provenance": { "recorded": "2018-07-24T10:05:33+00:00", "recordedBy": "Some user", "organisation": "Some Org", "activity": "CREATE" }
-    }
-  ],
-  "impairments": [
-    { "id": "a6546ed0-3c1c-4e86-8ee4-8c55d2d2fce7", "code": { "system": "https://fhir.nhs.uk/England/CodeSystem/RA-ConditionCode", "code": "6", "display": "Memory" }, "notes": [], "provenance": { "recorded": "2018-07-24T10:05:33+00:00", "recordedBy": "Some user", "organisation": "Some Org", "activity": "CREATE" } }
-  ],
-  "conditions": [
-    { "id": "3cb5ed19-619f-4b42-bd09-daa69adc459b", "code": { "system": "https://snomed.info/sct", "code": "2395124124", "display": "Some snomed condition" }, "notes": [], "provenance": { "recorded": "2018-07-24T10:05:33+00:00", "recordedBy": "Some user", "organisation": "Some Org", "activity": "CREATE" } }
-  ]
-}
-```
-
----
+For a complete read output, see [`output.internal.json`](../examples/fhir_to_internal/output.internal.json) in the worked examples.
 
 ## Read: classification rules
 
-`fhir_bundle_to_internal` walks the bundle entries once and classifies each by
-**resource type plus code system**, in this order:
+`fhir_bundle_to_internal` classifies each Bundle entry by **resource type and code system**, in this order:
 
-1. **Validate** the input is a `Bundle`, else raise `ValueError`.
-2. **Find the indicator** (`_find_indicator_flag`): the `Flag` whose `code` carries
-   a `PatientFlagCategory` coding `NRAF`, preferring one with `flag-detail` refs.
-   The NHS number is taken from the indicator's `subject` reference (falling back to
-   any other resource's subject if the indicator has none).
-3. **For each remaining entry**, skip it if it **is** the indicator or if it
-   **`_belongs_to_other_flag`** (see below), then:
-   - `Flag` **with** an `RA-AdjustmentCategory` category -> append to `adjustments`.
-     A `Flag` without that category is ignored (it is not an adjustment).
-   - `Condition` **with** an `RA-ConditionCode` code -> append to `impairments`.
-   - `Condition` **without** it -> append to `conditions` (underlying condition).
-4. **Build the flag summary**: `present = true` with the indicator's details, or
-   `present = false` with all-null fields and empty note list when no NRAF indicator
-   was found.
+1. **Validate the input.** Anything other than a `Bundle` raises `ValueError`.
+2. **Find the indicator** with `_find_indicator_flag`, and take the NHS number from its `subject` reference.
+3. **Skip** the indicator itself, and any entry that belongs to another flag (see below).
+4. **Fill a missing NHS number** from the first remaining resource that has a `subject`.
+5. **Classify each remaining entry** with the table below.
+6. **Build the flag summary.** With no NRAF indicator, `present` is `false`, `notes` is empty and the other fields are `null`.
 
-### Why FGM and CP-IS resources are skipped
+| Resource | Condition | Result |
+|---|---|---|
+| `Flag` | Has an `RA-AdjustmentCategory` category | Added to `adjustments` |
+| `Flag` | Has no such category | Ignored |
+| `Condition` | Has an `RA-ConditionCode` code, even with a SNOMED code too | Added to `impairments` |
+| `Condition` | Has no such code | Added to `conditions`, with a `null` code if it has none |
+| Any other type | None | Ignored |
 
-An unfiltered `GET /PatientFlag` (no `code` query parameter) can return several
-flag types in one bundle — for example NRAF alongside FGM or CP-IS. The RA service
-supports access and update; CP-IS is access-only. This converter maps **only** the
-reasonable-adjustment data.
+The converter tolerates missing elements and does not raise errors for them. It keeps only the fields in the internal schema, so it drops `clinicalStatus` on a `Condition`. A condition that is no longer active looks the same as an active one.
 
-`_belongs_to_other_flag` returns `true` when a resource carries a
-`PatientFlagCategory` coding (in either its `category` or its `code`) whose value is
-**anything other than `NRAF`** — i.e. `FGM` or `CP-IS`. Such resources are skipped
-entirely, so an FGM or CP-IS resource is never misclassified as a reasonable
-adjustment. The recognised codes are pinned in `KNOWN_FLAG_CODES`
-(`{NRAF, FGM, CP-IS}`); the guard keys off "not NRAF" rather than an allow-list, so
-an unexpected future category is also excluded rather than silently treated as RA.
+### Why the converter skips FGM and CP-IS resources
 
-### The multi-flag case
+**An unfiltered read shows only whether the RA Flag exists.** The API returns indicators without their parts, so `flag.present` can be `true` while the adjustments, impairments and conditions are all empty. That does not mean that none are on record. Request `code=NRAF` to get them.
 
-Because classification is structural and the other-flag guard runs on every entry,
-a mixed bundle is handled deterministically: the NRAF indicator and its
-adjustments/impairments/conditions are emitted; FGM/CP-IS resources are dropped. If
-there is no NRAF indicator at all, the result is the `present == false` "no
-reasonable adjustment recorded" record with empty part lists — itself a meaningful
-signal to downstream systems, not an error.
+An unfiltered `GET /PatientFlag` (without `code`) can return several flag types in one Bundle, such as NRAF alongside Female Genital Mutilation (FGM) or Child Protection - Information Sharing (CP-IS). This converter maps **only** reasonable-adjustment data.
 
----
+`_belongs_to_other_flag` returns `true` when the `PatientFlagCategory` coding on a resource is **anything other than `NRAF`**. It looks in `category` first, and then in `code`. An FGM or CP-IS resource can never appear as a reasonable adjustment, and neither can a category that NHS England adds later.
+
+| Bundle | Result |
+|---|---|
+| NRAF and other flags | The NRAF indicator, plus any adjustments, impairments and conditions in the Bundle that belong to it. The converter drops everything else |
+| Other flags only, such as a read with `code=FGM` | `flag.present` is `false`, `nhsNumber` is `null` and the lists are empty. This says **nothing** about the FGM or CP-IS flag |
+| No flags | The same output, which tells downstream systems that no reasonable adjustment is on record. It is not an error |
+
+`KNOWN_FLAG_CODES` (`NRAF`, `FGM` and `CP-IS`) plays no part here. The HTTP service uses it to validate its `code` parameter.
 
 ## Write: the create-payload shape
 
-`internal_to_fhir_bundle` produces a FHIR R4 **`transaction`** Bundle whose shape
-mirrors the OAS "Reasonable adjustments transaction bundle" create example: each
-entry carries only a `resource` (no per-entry `fullUrl` or `request` scaffolding,
-and no `flag-detail` cross-references — the server associates resources within the
-transaction).
+`internal_to_fhir_bundle` produces a FHIR R4 **`transaction`** Bundle that mirrors the OAS example "Reasonable adjustments flag bundle (1 of each resource)". Each entry has only a `resource`, without `fullUrl` or `request`.
 
 ```json
 {
   "resourceType": "Bundle",
+  "id": "...",
   "type": "transaction",
   "entry": [
     { "resource": { "...indicator Flag..." } },
@@ -399,30 +275,25 @@ transaction).
 }
 ```
 
-Construction rules:
+| Element | Indicator Flag | Adjustment Flag (`_build_adjustment`) | Impairment and underlying Condition (`_build_condition`) |
+|---|---|---|---|
+| `meta.profile` | `England-PatientFlag` | `England-Flag-PatientFlag-Adjustment` | `England-Condition-Flag` |
+| Status | `status`, default `active` | `status`, default `active` | `clinicalStatus`, always `active` |
+| `category` | `NRAF` | `RA-AdjustmentCategory` coding (if the record has a `categoryCode`), then `NRAF` | `NRAF` |
+| `code` | `NRAF` | The supplied coding | The supplied coding |
+| Free text | `Extension-FlagNotes`, from `flag.notes` | `Extension-FlagNotes` | `note[]` |
+| `subject` | The patient reference | The patient reference | The patient reference |
+| `contained` | Provenance, if supplied | Provenance, if supplied | Provenance, if supplied |
 
-- **`nhsNumber` is required**; absence raises `ValueError`. The patient reference is
-  `PDS_PATIENT_BASE + nhsNumber`
-  (`https://api.service.nhs.uk/personal-demographics/FHIR/R4/Patient/<nhsNumber>`).
-- **Indicator Flag**: `meta.profile = [England-PatientFlag]`, `status` (default
-  `active`), `category = [NRAF]`, `code = [NRAF]`, the patient `subject`, optional
-  Extension-FlagNotes from `flag.notes`, and a contained Provenance.
-- **Adjustment Flag** (`_build_adjustment`): `meta.profile = [England-Flag-PatientFlag-Adjustment]`,
-  `status` (default `active`), `category = [RA-AdjustmentCategory coding, NRAF]`,
-  `code` from the supplied SNOMED coding, `subject`, optional Extension-FlagNotes,
-  contained Provenance. The `NRAF` `PatientFlagCategory` coding is always appended so
-  the resource is still recognisably a reasonable-adjustment Flag.
-- **Impairment and underlying Condition** (`_build_condition`, shared):
-  `meta.profile = [England-Condition-Flag]`, `clinicalStatus = active`,
-  `category = [NRAF]`, `code` passed through, `subject`, optional FHIR `note[]`,
-  contained Provenance. Impairment vs underlying condition is distinguished purely
-  by the `code.system` the caller supplies (`RA-ConditionCode` vs SNOMED); the write
-  builder does not enforce which list an item came from.
-- **Provenance precedence**: each part uses its own `provenance` if present,
-  otherwise the record-level default `internal.provenance`, otherwise none. No
-  author is ever fabricated.
+These rules apply to the whole Bundle:
 
-Sample adjustment entry produced:
+- **A missing `nhsNumber` raises `ValueError`.** The converter does not check the number itself. The patient reference is `https://api.service.nhs.uk/personal-demographics/FHIR/R4/Patient/<nhsNumber>` (`PDS_PATIENT_BASE`).
+- **The Bundle always has an `id`**, because the API rejects one without it. Pass `bundle_id` for a fixed value, or the converter generates a UUID.
+- **The `code.system` that the caller supplies** is the only difference between an impairment (`RA-ConditionCode`) and an underlying condition (SNOMED). The converter does not check that an item is in the right list.
+- **Each part uses its own `provenance`** if it has one, then the record-level default, then none.
+- **Notes without `text`** do not appear in the Bundle.
+
+This is a sample adjustment entry:
 
 ```json
 {
@@ -438,57 +309,57 @@ Sample adjustment entry produced:
   "extension": [
     { "url": "https://fhir.nhs.uk/England/StructureDefinition/Extension-FlagNotes", "valueAnnotation": { "text": "...", "authorString": "..." } }
   ],
-  "contained": [ { "resourceType": "Provenance", "target": [{ "reference": "#" }], "activity": { "coding": [{ "system": "http://terminology.hl7.org/CodeSystem/v3-DataOperation", "code": "CREATE", "display": "create" }] }, "agent": [ { "who": { "display": "..." }, "onBehalfOf": { "display": "..." } } ] } ]
+  "contained": [ { "resourceType": "Provenance", "target": [{ "reference": "#" }], "activity": { "coding": [{ "system": "http://terminology.hl7.org/CodeSystem/v3-DataOperation", "code": "CREATE", "display": "create" }] }, "agent": [ { "who": { "display": "..." }, "onBehalfOf": { "display": "..." } } ], "recorded": "..." } ]
 }
 ```
 
-> POC note. The application is deliberately not wired to POST anything, but the
-> generated create Bundle has been POSTed to the sandbox manually and is **accepted
-> (HTTP 201)** — the sandbox validates the request and confirms the structure
-> against the live API. (This is also how the required Bundle `id` was found: a
-> missing id is rejected `400 INVALID_REQUEST_BODY`, so the converter always emits
-> one.) The sandbox is stateless, so nothing is persisted. There is no update of an
-> individual supporting resource in the API — a change is delete-then-re-create.
-> Real, persisted writes require the authenticated INT/Production environments and
-> the onboarding governance described in the [README](../README.md); validate the
-> generated Bundle against INT before relying on it.
+### What the sandbox needs beyond the converter
 
----
+The OAS does not mark provenance as required, and the converter accepts a record without it. The sandbox needs it, and gave these results (seen live):
+
+| Record | Sandbox response |
+|---|---|
+| Provenance with both `recordedBy` and `organisation` | `201` |
+| No provenance | `400`, `contained - error: Field required` |
+| Provenance without `organisation` | `400`, `onBehalfOf - error: Field required` |
+| Provenance without `recordedBy` | `400`, `who - error: Field required` |
+
+The package never sends the Bundle. The [live tests](../tests/test_sandbox_live.py) post one to the sandbox in CI and expect `201`. Validate the Bundle against INT (the integration test environment) before you rely on it, because [a sandbox result has limits](api-reference.md#sandbox-what-it-can-and-cannot-prove).
 
 ## Round-trip guarantee and its limits
 
-The two converters are inverses with respect to **clinical content**: converting a
-read output back to a Bundle, then reading it again, reproduces the same internal
-record. Specifically, these survive a round trip:
+The converters are inverses for the **clinical content** listed here, with the losses under [Limits](#limits). If you convert a read output to a Bundle and read it again, these survive:
 
-- `nhsNumber` and the NRAF indicator's presence, status and category;
-- each adjustment's `categoryCode`, `categoryDisplay`, SNOMED `code` and notes;
-- each impairment's `RA-ConditionCode` and notes;
-- each underlying condition's SNOMED `code` and notes;
-- provenance `recorded`, `recordedBy`, `organisation` and `activity`.
+- `nhsNumber`, and the presence, status and category of the NRAF indicator
+- the `categoryCode`, `categoryDisplay`, SNOMED `code` and notes of each adjustment
+- the `RA-ConditionCode` and notes of each impairment
+- the SNOMED `code` and notes of each underlying condition
+- provenance `recorded`, `recordedBy`, `organisation` and `activity`
 
 ### Limits
 
-The guarantee is over content, not byte-for-byte FHIR. The following do **not**
-round-trip, by design:
+These losses affect **clinical content**, and neither converter reports them:
 
-- **Resource ids** (`flagId`, each part's `id`) are read-only outputs; the write
-  path does not emit them. A server allocates ids on create.
-- **`flag-detail` cross-references** are read but not re-emitted; the server
-  re-establishes associations within the transaction. The `type` hints
-  (`Adjustment`/`Condition`/`Impairment`) are not used for classification on read.
-- **`meta.lastUpdated`** is a server-managed read output; not written.
-- **Bundle framing**: read consumes a `searchset` Bundle; write produces a
-  `transaction` Bundle. Entry ordering is not significant — classification is
-  structural — so order need not be preserved.
-- **The auto-asserted `1326341000000105`** and **fallback `1108111000000107`** are
-  not injected by this POC (see above); a production implementation must apply them.
-- **`England-Provenance-Flag`** is not stamped on the contained Provenance.
-- **The merge-on-create behaviour** of the live API (a second create for an existing
-  patient merges resources and may return additional resources/notes in the
-  response, with HTTP 201) is a server behaviour the converter does not model;
-  callers must cater for a response body that differs from the request body.
+| Item | Why |
+|---|---|
+| An adjustment without a `categoryCode` | The write converter emits it, but the read converter ignores a `Flag` that has no `RA-AdjustmentCategory` |
+| `clinicalStatus` on a `Condition` | The read converter drops it, and the write converter always writes `active`. A resolved condition that you read and write back becomes active |
+| Extra codings on a resource | The read converter keeps one coding, from the preferred system if there is one |
 
-Worked, runnable round-trip fixtures live under
-[`examples/`](../examples/) and the test fixtures under
-[`tests/fixtures/`](../tests/fixtures/).
+The guarantee does not extend to byte-for-byte FHIR. By design, these do not survive either:
+
+| Item | Why |
+|---|---|
+| Resource ids (`flagId`, and the `id` of each part) | Read-only outputs. The server allocates ids on create |
+| `flag-detail` cross-references | The server restores the associations within the transaction |
+| `meta.lastUpdated` | The server manages it |
+| Bundle type and entry order | Read takes a `searchset`, and write produces a `transaction`. Order has no meaning, because classification is structural |
+
+The read converter also keeps only the first `Provenance` on a resource, and the first agent in it.
+
+The converter also leaves these to the server or to a production version:
+
+- It does not add the [well-known SNOMED codes](#well-known-snomed-codes), and does not declare `England-Provenance-Flag`.
+- It does not model [merge on create](api-reference.md#post-patientflag), so callers must cater for a response body that differs from the request body.
+
+The [worked examples](../examples/README.md) show runnable round trips.

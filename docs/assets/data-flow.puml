@@ -1,0 +1,28 @@
+@startuml
+!pragma layout elk
+skinparam linetype ortho
+skinparam shadowing false
+skinparam defaultFontName sans-serif
+left to right direction
+
+actor "Caller" as caller
+rectangle "patient_flag package" {
+  component "ra-flag\n(cli.py)" as cli
+  component "ra-flag-api\n(api.py)" as api
+  component "PatientFlagsClient\n(client.py)" as client
+  component "fhir_bundle_to_internal()\n(fhir_to_internal.py)" as read
+  component "internal_to_fhir_bundle()\n(internal_to_fhir.py)" as write
+}
+cloud "Patient Flags Service\nFHIR API" as nhs
+file "Transaction Bundle\n(built, never sent)" as tx
+
+caller --> cli : NHS number\nor saved Bundle
+caller --> api : GET /patient-flag/{nhs_number}
+cli --> client
+api --> client
+client --> nhs : GET /PatientFlag
+cli --> read : searchset Bundle
+api --> read : searchset Bundle
+caller --> write : internal JSON
+write --> tx
+@enduml

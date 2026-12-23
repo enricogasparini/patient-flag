@@ -1,38 +1,36 @@
+---
+type: explanation
+audience: Anyone assessing or forking this project, to see how it handles patient data and to report a vulnerability
+---
+
 # Security policy
 
 ## Scope
 
-This repository is a proof of concept. It is **not** connected to any live NHS
-environment and contains no credentials or secrets. It targets only the
-open-access NHS Patient Flags **sandbox**, which requires no authentication.
+This repository is a proof of concept. It has **no** connection to any live NHS environment and contains no credentials or secrets. It targets only the open-access NHS Patient Flags **sandbox**, which needs no authentication.
 
 ## Handling of patient data
 
-- The project processes no real patient data. The only NHS numbers in the
-  repository are NHS England's published sandbox test values.
-- By design, the HTTP service never echoes upstream error detail (which can
-  contain patient-identifiable data) to the caller, and it redacts NHS numbers
-  from access logs. See `src/patient_flag/api.py`.
+- The project processes no real patient data. The NHS numbers in the repository are NHS England's published sandbox test values, plus the numbers that `tests/test_nhs.py` and `tests/test_api.py` use to test validation.
+- By design, the HTTP service never echoes upstream error detail to the caller, because that detail can contain patient-identifiable data. It logs only the status code or the type of exception. See [`api.py`](src/patient_flag/api.py).
+- The HTTP service redacts NHS numbers from its access logs. The filter matches an unbroken run of exactly 10 digits, so it does not redact a number typed with spaces or with an extra digit.
+- The `ra-flag` command has no such protection, so its [error output](README.md#cli-ra-flag) can contain the NHS number.
+- The client refuses to send its placeholder identity headers to any address outside the sandbox.
+
+The HTTP service has no authentication and listens on `127.0.0.1` only. Add access control before you expose it to a network.
 
 ## Reporting a vulnerability
 
-This is a personal, best-endeavours proof of concept shared as-is. If you believe
-you have found a security issue, you may open a private security advisory via the
-repository's **Security** tab ("Report a vulnerability"). Please include steps to
-reproduce and the affected commit. There is no guarantee of a response or a fix —
-the most reliable remedy is to fork and address it in your own copy.
+If you believe you have found a security issue, you may open a private security advisory through the repository's **Security** tab ("Report a vulnerability"). Please include steps to reproduce it and the affected commit.
+
+This is a personal project, so there is no guarantee of a response or a fix. The most reliable remedy is to fork it and address the issue in your own copy.
 
 ## Dependencies
 
-Dependencies are declared with lower bounds in `pyproject.toml`. CI runs
-`pip-audit` as an **advisory** (non-blocking) step that surfaces known
-vulnerabilities in the build log. Dependencies are reviewed and updated manually.
-For a production deployment, pin dependencies (a lockfile) and make the audit
-blocking.
+`pyproject.toml` declares dependencies with lower bounds, and the maintainer reviews and updates them by hand. CI runs `pip-audit` as an **advisory** step, which lists known vulnerabilities in the build log but does not block the build. For a production deployment, pin dependencies with a lockfile and make the audit block the build.
 
 ## Production note
 
-Any production deployment must complete the NHS governance gates described in
-[`docs/governance-and-onboarding.md`](docs/governance-and-onboarding.md),
-including DSPT, DCB0129/DCB0160 clinical safety, a DPIA, CIS2 authentication and
-penetration testing. None of these apply to the open sandbox used here.
+Any production deployment must complete the NHS [governance gates](docs/governance-and-onboarding.md#governance-gates-before-production-checklist). Those gates include the DSPT (data security toolkit), DCB0129/DCB0160 clinical safety, a DPIA (data protection impact assessment) and penetration testing. Production also needs CIS2 (NHS staff sign-in) or signed-JWT (system sign-in) authentication.
+
+The open sandbox needs none of these.
