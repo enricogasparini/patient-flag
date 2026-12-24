@@ -18,6 +18,11 @@ ADJUSTMENT_CATEGORY_SYSTEM = "https://fhir.nhs.uk/England/CodeSystem/RA-Adjustme
 CONDITION_CODE_SYSTEM = "https://fhir.nhs.uk/England/CodeSystem/RA-ConditionCode"
 
 
+def resembles_impairment_system(system: object) -> bool:
+    """True if a system is some form of ``RA-ConditionCode``, exact or not."""
+    return "ra-conditioncode" in str(system).lower()
+
+
 def both_schemes(uri: str) -> frozenset[str]:
     """Return the http and https forms of an address, which mean the same thing on read."""
     rest = uri.split("://", 1)[1]

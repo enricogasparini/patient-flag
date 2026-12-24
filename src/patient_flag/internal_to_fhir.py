@@ -53,6 +53,7 @@ from typing import Any
 from .codes import (
     ADJUSTMENT_CATEGORY_SYSTEM,
     CONDITION_CLINICAL_SYSTEM,
+    CONDITION_CODE_SYSTEM,
     DATA_OPERATION_SYSTEM,
     FLAG_NOTES_URL,
     NRAF_CODE,
@@ -61,9 +62,13 @@ from .codes import (
     PROFILE_ADJUSTMENT,
     PROFILE_CONDITION,
     PROFILE_PATIENT_FLAG,
+    both_schemes,
+    resembles_impairment_system,
 )
 from .models import FHIRResource, FlagSummary, InternalRecord, Note, Provenance
 from .nhs import is_valid_nhs_number
+
+_IMPAIRMENT_SYSTEMS = both_schemes(CONDITION_CODE_SYSTEM)
 
 
 def _nraf_category() -> FHIRResource:
@@ -181,12 +186,16 @@ def _build_adjustment(
 def _build_condition(
     item: Mapping[str, Any], nhs_number: str, default_prov: Provenance | None
 ) -> FHIRResource:
+    code = _coding(item.get("code"))
+    system = code["coding"][0].get("system")
+    if resembles_impairment_system(system) and system not in _IMPAIRMENT_SYSTEMS:
+        raise ValueError(f"a code system must be exactly {CONDITION_CODE_SYSTEM} for an impairment")
     resource: FHIRResource = {
         "resourceType": "Condition",
         "meta": {"profile": [PROFILE_CONDITION]},
         "clinicalStatus": {"coding": [{"system": CONDITION_CLINICAL_SYSTEM, "code": "active"}]},
         "category": [_nraf_category()],
-        "code": _coding(item.get("code")),
+        "code": code,
         "subject": {"reference": f"{PDS_PATIENT_BASE}{nhs_number}"},
     }
     notes = _note_elements(item.get("notes"))

@@ -13,6 +13,7 @@ from patient_flag.codes import (
     FLAG_NOTES_URL,
     PATIENT_FLAG_CATEGORY_SYSTEM,
 )
+from patient_flag.fhir_to_internal import fhir_bundle_to_internal
 from patient_flag.internal_to_fhir import internal_to_fhir_bundle
 
 INTERNAL = {
@@ -247,6 +248,22 @@ def test_nhs_number_must_be_valid(number):
     with pytest.raises(ValueError, match="nhsNumber") as exc:
         internal_to_fhir_bundle({"nhsNumber": number})
     assert str(number) not in str(exc.value)
+
+
+@pytest.mark.parametrize("system", ["http://hl7.org/fhir/sid/icd-10", None])
+def test_condition_with_any_other_system_reads_back(system):
+    code = {"system": system, "code": "G30", "display": "x"}
+    bundle = internal_to_fhir_bundle({"nhsNumber": "9449306753", "conditions": [{"code": code}]})
+    assert [c["code"] for c in fhir_bundle_to_internal(bundle)["conditions"]] == [code]
+
+
+@pytest.mark.parametrize("part", ["impairments", "conditions"])
+def test_system_that_resembles_the_impairment_system_is_refused(part):
+    # The read converter refuses it, because it could be an impairment.
+    system = "https://fhir.nhs.uk/England/CodeSystem/ra-conditioncode"
+    record = {"nhsNumber": "9449306753", part: [{"code": {"system": system, "code": "6"}}]}
+    with pytest.raises(ValueError, match="RA-ConditionCode"):
+        internal_to_fhir_bundle(record)
 
 
 @pytest.mark.parametrize("category", [None, ""])

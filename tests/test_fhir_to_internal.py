@@ -309,8 +309,7 @@ def test_https_form_of_flag_detail_still_names_the_parts(bundle):
         # Each of these could be an impairment, so it must not pass as a condition.
         _condition(CONDITION_CODE_SYSTEM + "/", "6"),
         _condition(CONDITION_CODE_SYSTEM.upper(), "6"),
-        _condition("https://x.test/other", "6"),
-        _condition(None, "6"),
+        _condition("urn:RA-ConditionCode", "6"),
         _with_coding(_condition(SNOMED_SYSTEM, "1"), CONDITION_CODE_SYSTEM + "|1", "6"),
         {"resource": {"resourceType": "Observation", "category": [_nraf_cat()]}},
     ],
@@ -763,6 +762,26 @@ def test_two_indicators_are_refused(first, second):
 def test_the_same_indicator_twice_converts():
     entries = [_indicator(status="active"), _indicator(status="active")]
     assert fhir_bundle_to_internal(_searchset(entries))["flag"]["status"] == "active"
+
+
+@pytest.mark.parametrize("system", ["http://hl7.org/fhir/sid/icd-10", None])
+def test_condition_without_a_snomed_code_is_listed(system):
+    # The service does not check the codes of underlying conditions.
+    out = fhir_bundle_to_internal(_searchset([_indicator(), _condition(system, "G30")]))
+    assert out["impairments"] == []
+    assert [c["code"]["system"] for c in out["conditions"]] == [system]
+    assert out["conditions"][0]["code"]["code"] == "G30"
+
+
+@pytest.mark.parametrize("position", [0, 1, 3])
+@pytest.mark.parametrize("change", [{"meta": {"versionId": "2"}}, {"note": [{"text": "old"}]}])
+def test_one_resource_with_two_contents_is_refused(bundle, position, change):
+    # One of the two is out of date, and the reply does not show which.
+    other = copy.deepcopy(bundle["entry"][position])
+    other["resource"].update(change)
+    bundle["entry"].append(other)
+    with pytest.raises(ValueError):
+        fhir_bundle_to_internal(bundle)
 
 
 @pytest.mark.parametrize("position", [0, 1, 3])

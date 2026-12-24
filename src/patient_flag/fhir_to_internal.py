@@ -43,6 +43,7 @@ from .codes import (
     PATIENT_FLAG_CATEGORY_SYSTEM,
     SNOMED_SYSTEMS,
     both_schemes,
+    resembles_impairment_system,
 )
 from .models import (
     Adjustment,
@@ -390,13 +391,13 @@ def _convert_condition(resource: FHIRResource) -> SupportingResource:
 def _is_impairment(resource: FHIRResource) -> bool:
     """True for an impairment, False for an underlying condition.
 
-    :raises ValueError: if the code systems do not show which one it is.
+    :raises ValueError: if a code system only resembles the one for impairments.
     """
     code = resource.get("code")
     if _first_coding(code, _IMPAIRMENT_SYSTEMS):
         return True
-    systems = [str(coding.get("system")).lower() for coding in (code or {}).get("coding") or []]
-    if not _first_coding(code, SNOMED_SYSTEMS) or any("ra-conditioncode" in s for s in systems):
+    codings = (code or {}).get("coding") or []
+    if any(resembles_impairment_system(coding.get("system")) for coding in codings):
         raise ValueError("Bundle has a Condition of an unknown kind")
     return False
 
@@ -514,6 +515,13 @@ def _convert_bundle(
         not (part["code"] or {}).get("code") for part in [*adjustments, *impairments, *conditions]
     ):
         raise ValueError("Bundle has a part without a code")
+
+    # Exact repeats are gone by now. The specification's example gives one placeholder id
+    # to parts of different kinds, so the check covers one kind at a time.
+    for parts in (adjustments, impairments, conditions):
+        ids = [part["id"] for part in parts if part["id"]]
+        if len(ids) != len(set(ids)):
+            raise ValueError("Bundle has two versions of one part")
 
     if indicator is None and (adjustments or impairments or conditions):
         # The patient has flag data, so "not present" would be wrong.
