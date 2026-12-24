@@ -844,3 +844,55 @@ def test_search_that_reports_an_error_is_refused(entries, severities):
 def test_search_that_reports_only_information_converts():
     bundle = _searchset([_indicator(), _outcome("information", "warning")])
     assert fhir_bundle_to_internal(bundle)["flag"]["present"] is True
+
+
+# --- a flag category that is not exactly NRAF ---------------------------------
+
+
+def _set_flag_category(bundle, part, code):
+    """Give one part another flag category, and stop the indicator from naming its parts."""
+    system = {"adjustment": ADJUSTMENT_CATEGORY_SYSTEM, "impairment": CONDITION_CODE_SYSTEM}[part]
+    changed = 0
+    for entry in bundle["entry"]:
+        resource = entry["resource"]
+        if resource["code"]["coding"][0]["system"] == PATIENT_FLAG_CATEGORY_SYSTEM:
+            resource["extension"] = []
+        elif system in json.dumps(resource):
+            for coding in [c for category in resource["category"] for c in category["coding"]]:
+                if coding["system"] == PATIENT_FLAG_CATEGORY_SYSTEM:
+                    coding["code"] = code
+                    changed += 1
+    assert changed == 1
+
+
+@pytest.mark.parametrize("part", ["adjustment", "impairment"])
+@pytest.mark.parametrize("code", ["nraf", "NRAF ", "N RAF", "RAF", "FGM", "NEW"])
+def test_part_of_another_flag_in_a_search_for_nraf_is_refused(bundle, part, code):
+    # The service returns nothing else for that search, so dropping the part would hide it.
+    _set_flag_category(bundle, part, code)
+    with pytest.raises(ValueError):
+        fhir_bundle_to_internal(bundle, requested_code="NRAF")
+    # The self link says that the search was for NRAF, so the caller need not.
+    with pytest.raises(ValueError):
+        fhir_bundle_to_internal(bundle)
+
+
+def test_parts_without_flag_detail_convert_in_a_search_for_nraf(bundle):
+    _set_flag_category(bundle, "adjustment", "NRAF")
+    out = fhir_bundle_to_internal(bundle, requested_code="NRAF")
+    assert [len(out[k]) for k in ("adjustments", "impairments", "conditions")] == [1, 1, 1]
+
+
+@pytest.mark.parametrize("code", ["nraf", " NRAF", "RAF"])
+def test_damaged_indicator_in_a_search_for_nraf_never_reads_as_not_present(code):
+    damaged = _flag(PATIENT_FLAG_CATEGORY_SYSTEM, code, fid="nraf")
+    bundle = _searchset([damaged], _NRAF_SEARCH, total=1)
+    with pytest.raises(ValueError):
+        fhir_bundle_to_internal(bundle, requested_code="NRAF")
+
+
+@pytest.mark.parametrize("code", ["nraf", "Nraf", "NRAF "])
+def test_category_that_resembles_nraf_is_refused_in_an_unfiltered_read(code):
+    damaged = _flag(PATIENT_FLAG_CATEGORY_SYSTEM, code, fid="nraf")
+    with pytest.raises(ValueError):
+        fhir_bundle_to_internal(_searchset([damaged], _UNFILTERED, total=1))
