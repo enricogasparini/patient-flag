@@ -20,6 +20,27 @@ def test_from_file_converts_and_prints(capsys):
     assert out["flag"]["present"] is True
 
 
+EXAMPLE = Path(__file__).parents[1] / "examples" / "internal_to_fhir" / "output.fhir.json"
+
+
+def test_from_file_reads_the_bundle_that_the_write_converter_builds(capsys):
+    assert cli.main(["--from-file", str(EXAMPLE)]) == 0
+    assert json.loads(capsys.readouterr().out)["flag"]["present"] is True
+
+
+@pytest.mark.parametrize("extra", [["--code", "NRAF"], ["9449306753"]])
+def test_from_file_with_a_search_value_needs_a_search_result(capsys, extra):
+    assert cli.main(["--from-file", str(EXAMPLE), *extra]) == 1
+    assert capsys.readouterr().out == ""
+
+
+def test_from_file_does_not_assume_which_code_was_requested(monkeypatch):
+    convert = MagicMock(return_value={})
+    monkeypatch.setattr(cli, "fhir_bundle_to_internal", convert)
+    cli.main(["--from-file", str(FIXTURE)])
+    assert convert.call_args.kwargs == {"requested_code": None, "requested_nhs_number": None}
+
+
 def test_raw_flag_prints_bundle_and_internal(capsys):
     rc = cli.main(["--from-file", str(FIXTURE), "--raw"])
     assert rc == 0
@@ -154,13 +175,15 @@ def test_operation_outcome_body_is_never_printed(monkeypatch, capsys, raw):
         ["x"],
         "text",
         {"resourceType": "Patient"},
-        {"resourceType": "Bundle", "entry": [None]},
-        {"resourceType": "Bundle", "link": [None]},
+        {"resourceType": "Bundle"},
+        {"resourceType": "Bundle", "type": "searchset", "entry": [None]},
+        {"resourceType": "Bundle", "type": "searchset", "link": [None]},
         {
             "resourceType": "Bundle",
+            "type": "searchset",
             "link": [{"relation": "self", "url": "http://[9449306753/PatientFlag"}],
         },
-        {"resourceType": "Bundle", "id": "\ud800"},
+        {"resourceType": "Bundle", "type": "searchset", "id": "\ud800"},
     ],
 )
 def test_malformed_body_prints_one_line_error(monkeypatch, capsys, body):
@@ -203,4 +226,19 @@ def test_passes_requested_code_to_converter(monkeypatch):
     monkeypatch.setattr(cli.PatientFlagsClient, "get_patient_flags", lambda *a, **k: bundle)
     monkeypatch.setattr(cli, "fhir_bundle_to_internal", convert)
     cli.main(["9449306753"])
-    assert convert.call_args.kwargs == {"requested_code": "NRAF"}
+    assert convert.call_args.kwargs == {
+        "requested_code": "NRAF",
+        "requested_nhs_number": "9449306753",
+    }
+
+
+@pytest.mark.parametrize("from_file", [[], ["--from-file", str(FIXTURE)]])
+def test_bundle_about_another_patient_prints_short_error(monkeypatch, capsys, from_file):
+    bundle = json.loads(FIXTURE.read_text(encoding="utf-8"))
+    monkeypatch.setattr(cli.PatientFlagsClient, "get_patient_flags", lambda *a, **k: bundle)
+
+    assert cli.main(["9694201438", "--raw", *from_file]) == 1
+
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert captured.err == "error: the Bundle is about another patient\n"

@@ -96,7 +96,7 @@ Every operation declares a common set of context headers. For user-restricted ac
 - **`x-user-role` and `x-org-code` are extras.** A comment in `config.py` says that the sandbox enforces them, but the sandbox accepted reads without them (seen live).
 - **In INT and Production, use the OAS header set.** The role and ODS context come from the CIS2 session there.
 - **The client sends no `Authorization` or `apikey` header.** A comment marks where to add them.
-- **The client refuses to send placeholder identity headers** to any base URL outside the sandbox.
+- **The client refuses to send placeholder identity headers** to any base URL outside the sandbox. It also never follows a redirect, which would send the headers elsewhere.
 
 ## Query parameters
 
@@ -328,7 +328,7 @@ These Spine error codes appear in the OAS or the sandbox. The `STU3` in the syst
 | `422` | A business-logic failure on `POST /PatientFlag` |
 | `207` | Partial success on `POST /BulkUpload` |
 
-The POC client calls `response.raise_for_status()` before it returns the parsed JSON. A 4xx or 5xx status raises `requests.HTTPError`, so only a 2xx body can reach the caller as an `OperationOutcome`.
+The POC client calls `response.raise_for_status()` before it returns the parsed JSON. A 4xx or 5xx status raises `requests.HTTPError`, and so does a redirect, so only a 2xx body can reach the caller as an `OperationOutcome`.
 
 ## Operational semantics
 

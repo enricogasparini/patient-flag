@@ -11,6 +11,7 @@ deployment these come from the authenticated healthcare worker's session.
 from __future__ import annotations
 
 from dataclasses import dataclass
+from urllib.parse import urlsplit
 
 from .codes import NRAF_CODE  # re-exported for backwards compatibility
 
@@ -20,6 +21,16 @@ __all__ = ["SANDBOX_BASE_URL", "INT_BASE_URL", "PROD_BASE_URL", "NRAF_CODE", "Us
 SANDBOX_BASE_URL = "https://sandbox.api.service.nhs.uk/patient-flags-api/FHIR/R4"
 INT_BASE_URL = "https://int.api.service.nhs.uk/patient-flags-api/FHIR/R4"
 PROD_BASE_URL = "https://api.service.nhs.uk/patient-flags-api/FHIR/R4"
+
+
+def same_origin(url: str, other: str) -> bool:
+    """True if two URLs have the same scheme and exactly the same host and port.
+
+    The whole authority must match. That leaves no room for a longer host name
+    or for a user name that looks like the host.
+    """
+    a, b = urlsplit(url), urlsplit(other)
+    return (a.scheme, a.netloc.lower()) == (b.scheme, b.netloc.lower())
 
 
 @dataclass

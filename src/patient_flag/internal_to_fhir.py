@@ -19,7 +19,8 @@ authenticated INT/Production environments and the onboarding governance describe
 in docs/governance-and-onboarding.md; validate the generated Bundle against INT
 before relying on it. This module is deliberately not wired to POST anything.
 
-Internal input shape (all but ``nhsNumber`` optional)::
+Internal input shape (all but ``nhsNumber`` optional; a part needs its ``code``,
+and an adjustment its ``categoryCode``)::
 
     {
       "nhsNumber": "9449306753",
@@ -52,6 +53,7 @@ from typing import Any
 from .codes import (
     ADJUSTMENT_CATEGORY_SYSTEM,
     CONDITION_CLINICAL_SYSTEM,
+    CONDITION_CODE_SYSTEM,
     DATA_OPERATION_SYSTEM,
     FLAG_NOTES_URL,
     NRAF_CODE,
@@ -60,8 +62,13 @@ from .codes import (
     PROFILE_ADJUSTMENT,
     PROFILE_CONDITION,
     PROFILE_PATIENT_FLAG,
+    both_schemes,
+    resembles_impairment_system,
 )
 from .models import FHIRResource, FlagSummary, InternalRecord, Note, Provenance
+from .nhs import is_valid_nhs_number
+
+_IMPAIRMENT_SYSTEMS = both_schemes(CONDITION_CODE_SYSTEM)
 
 
 def _nraf_category() -> FHIRResource:
@@ -111,10 +118,11 @@ def _contained_provenance(provenance: Provenance | None) -> list[FHIRResource]:
 
 
 def _coding(code: Mapping[str, Any] | None) -> FHIRResource:
-    if not code:
-        return {"coding": []}
+    """Build the ``code`` of a part. A part without one says nothing, so it is refused."""
+    if not code or not code.get("code"):
+        raise ValueError("every adjustment, impairment and condition must have a 'code'")
     out = {k: v for k, v in code.items() if k in ("system", "code", "display") and v is not None}
-    return {"coding": [out]} if out else {"coding": []}
+    return {"coding": [out]}
 
 
 def _note_elements(notes: list[Note] | None) -> list[FHIRResource]:
@@ -155,18 +163,17 @@ def _with_contained(resource: FHIRResource, provenance: Provenance | None) -> FH
 def _build_adjustment(
     adj: Mapping[str, Any], nhs_number: str, default_prov: Provenance | None
 ) -> FHIRResource:
-    categories: list[FHIRResource] = []
-    if adj.get("categoryCode"):
-        cat: FHIRResource = {"system": ADJUSTMENT_CATEGORY_SYSTEM, "code": adj["categoryCode"]}
-        if adj.get("categoryDisplay"):
-            cat["display"] = adj["categoryDisplay"]
-        categories.append({"coding": [cat]})
-    categories.append(_nraf_category())
+    if not adj.get("categoryCode"):
+        # Without it, nothing marks the Flag as an adjustment.
+        raise ValueError("every adjustment must have a 'categoryCode'")
+    cat: FHIRResource = {"system": ADJUSTMENT_CATEGORY_SYSTEM, "code": adj["categoryCode"]}
+    if adj.get("categoryDisplay"):
+        cat["display"] = adj["categoryDisplay"]
     resource: FHIRResource = {
         "resourceType": "Flag",
         "meta": {"profile": [PROFILE_ADJUSTMENT]},
         "status": adj.get("status") or "active",
-        "category": categories,
+        "category": [{"coding": [cat]}, _nraf_category()],
         "code": _coding(adj.get("code")),
         "subject": {"reference": f"{PDS_PATIENT_BASE}{nhs_number}"},
     }
@@ -179,12 +186,16 @@ def _build_adjustment(
 def _build_condition(
     item: Mapping[str, Any], nhs_number: str, default_prov: Provenance | None
 ) -> FHIRResource:
+    code = _coding(item.get("code"))
+    system = code["coding"][0].get("system")
+    if resembles_impairment_system(system) and system not in _IMPAIRMENT_SYSTEMS:
+        raise ValueError(f"a code system must be exactly {CONDITION_CODE_SYSTEM} for an impairment")
     resource: FHIRResource = {
         "resourceType": "Condition",
         "meta": {"profile": [PROFILE_CONDITION]},
         "clinicalStatus": {"coding": [{"system": CONDITION_CLINICAL_SYSTEM, "code": "active"}]},
         "category": [_nraf_category()],
-        "code": _coding(item.get("code")),
+        "code": code,
         "subject": {"reference": f"{PDS_PATIENT_BASE}{nhs_number}"},
     }
     notes = _note_elements(item.get("notes"))
@@ -204,13 +215,24 @@ def internal_to_fhir_bundle(
         Bundle ``id`` on create (a missing id is rejected with HTTP 400
         ``INVALID_REQUEST_BODY``), so one is always emitted.
     :returns: a FHIR ``transaction`` Bundle.
+    :raises ValueError: if the record has no valid NHS number, says anything but
+        ``True`` for ``present``, or has a part without a code or an adjustment
+        without a category.
     """
     nhs_number = internal.get("nhsNumber")
-    if not nhs_number:
-        raise ValueError("internal input must include 'nhsNumber'")
+    if not isinstance(nhs_number, str) or not is_valid_nhs_number(nhs_number):
+        raise ValueError("internal input must include a valid 10-digit 'nhsNumber'")
 
     default_prov = internal.get("provenance")
     flag: FlagSummary = internal.get("flag") or {}
+    present = flag.get("present", True)
+    if not isinstance(present, bool):
+        raise ValueError("'present' must be true or false")
+    if not present:
+        # The Bundle always holds an NRAF Flag, so it would create one for this patient.
+        raise ValueError(
+            "the record says that the flag is not 'present', so there is none to write"
+        )
 
     indicator: FHIRResource = {
         "resourceType": "Flag",

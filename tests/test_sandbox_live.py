@@ -31,6 +31,8 @@ pytestmark = pytest.mark.sandbox
 
 # A canonical sandbox test patient that returns a populated NRAF record.
 TEST_NHS_NUMBER = "9449306753"
+# A sandbox test patient with no flags, from the "No flags found" example.
+NO_FLAG_NHS_NUMBER = "9705628505"
 TIMEOUT = 30
 
 
@@ -63,10 +65,24 @@ def test_sandbox_read_returns_nraf_record():
     bundle = client.get_patient_flags(TEST_NHS_NUMBER, code="NRAF")
 
     assert bundle.get("resourceType") == "Bundle"
-    internal = fhir_bundle_to_internal(bundle)
+    internal = fhir_bundle_to_internal(
+        bundle, requested_code="NRAF", requested_nhs_number=TEST_NHS_NUMBER
+    )
     assert internal["nhsNumber"] == TEST_NHS_NUMBER
     assert internal["flag"]["present"] is True
     assert internal["flag"]["category"] == "NRAF"
+
+
+@pytest.mark.parametrize("code", ["NRAF", None])
+def test_sandbox_read_of_a_patient_without_a_flag_reports_not_present(code):
+    """The live reply has the total and the self link that "not present" needs."""
+    client = PatientFlagsClient(session=_retry_session())
+    bundle = client.get_patient_flags(NO_FLAG_NHS_NUMBER, code=code)
+
+    internal = fhir_bundle_to_internal(
+        bundle, requested_code=code, requested_nhs_number=NO_FLAG_NHS_NUMBER
+    )
+    assert internal["flag"]["present"] is False
 
 
 def test_sandbox_accepts_generated_write_payload():

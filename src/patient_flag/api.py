@@ -31,8 +31,12 @@ from pydantic import TypeAdapter
 
 from .client import PatientFlagsClient
 from .codes import NRAF_CODE
-from .config import INT_BASE_URL, PROD_BASE_URL, SANDBOX_BASE_URL
-from .fhir_to_internal import UnsupportedFlagTypeError, fhir_bundle_to_internal
+from .config import INT_BASE_URL, PROD_BASE_URL, SANDBOX_BASE_URL, same_origin
+from .fhir_to_internal import (
+    PatientMismatchError,
+    UnsupportedFlagTypeError,
+    fhir_bundle_to_internal,
+)
 from .models import InternalRecord
 from .nhs import is_valid_nhs_number
 
@@ -42,22 +46,43 @@ logger = logging.getLogger("patient_flag.api")
 # reported as an upstream failure (502) and not as a server error (500).
 _record_adapter = TypeAdapter(InternalRecord)
 
-# Ten or more digits, which can have spaces or hyphens between them, as typed or as in a URL.
-_LONG_NUMBER_RE = re.compile(r"\d(?:(?:[\s+-]|%20|%2D|%C2%A0)*\d){9,}", re.IGNORECASE)
+# An IPv4 address, with or without a port.
+_OCTET = r"(?:25[0-5]|2[0-4]\d|1?\d?\d)"
+_IPV4_RE = re.compile(rf"((?<![\d.])(?:{_OCTET}\.){{3}}{_OCTET}(?::\d{{1,5}})?(?![\d.]))")
+# Text with no letters in it, where an escaped character such as %2F is not a letter.
+_NO_LETTERS_RE = re.compile(r"(?:%[0-9A-Fa-f]{2}|[\W\d_])+")
+# One escaped character or one digit. %30 to %39 are escaped digits.
+_ESCAPE_OR_DIGIT_RE = re.compile(r"%[0-9A-Fa-f]{2}|\d")
 # Whatever a caller sent as the NHS number, even if it is too short or has letters in it.
 _PATH_NUMBER_RE = re.compile(r"(/patient-flag/)[^\s\"?#]+")
 
 
+def _redact_long_number(match: re.Match[str]) -> str:
+    """Redact from the first digit to the last if there are ten or more."""
+    text = match.group()
+    digits = [
+        found
+        for found in _ESCAPE_OR_DIGIT_RE.finditer(text)
+        if len(found.group()) == 1 or re.fullmatch(r"%3\d", found.group())
+    ]
+    if len(digits) < 10:
+        return text
+    return f"{text[: digits[0].start()]}[REDACTED]{text[digits[-1].end() :]}"
+
+
 def _redact(text: str) -> str:
-    return _PATH_NUMBER_RE.sub(r"\1[REDACTED]", _LONG_NUMBER_RE.sub("[REDACTED]", text))
+    # Each pattern reads the text once, so a long request cannot hold up the service.
+    pieces = _IPV4_RE.split(text)  # every second piece is an address, which stays
+    pieces[::2] = [_NO_LETTERS_RE.sub(_redact_long_number, piece) for piece in pieces[::2]]
+    return _PATH_NUMBER_RE.sub(r"\1[REDACTED]", "".join(pieces))
 
 
 def _environment_label(base_url: str) -> str:
-    if base_url.startswith(SANDBOX_BASE_URL.split("/patient-flags-api")[0]):
+    if same_origin(base_url, SANDBOX_BASE_URL):
         return "sandbox"
-    if base_url.startswith(INT_BASE_URL.split("/patient-flags-api")[0]):
+    if same_origin(base_url, INT_BASE_URL):
         return "integration"
-    if base_url.startswith(PROD_BASE_URL.split("/patient-flags-api")[0]):
+    if same_origin(base_url, PROD_BASE_URL):
         return "production"
     return "other"
 
@@ -120,13 +145,19 @@ def get_patient_flag(nhs_number: str, code: str = NRAF_CODE) -> InternalRecord:
 
     try:
         bundle = _client.get_patient_flags(nhs_number, code=code)
-    except requests.HTTPError as exc:  # upstream returned a non-2xx
+    except requests.HTTPError as exc:  # upstream returned a non-2xx, or a redirect
         status = exc.response.status_code if exc.response is not None else "unknown"
         # Log status only; never the body (it can contain patient-identifiable data).
         logger.warning("Upstream patient-flags request failed with status %s", status)
         raise HTTPException(
             status_code=502, detail="upstream patient-flags request failed"
         ) from exc
+    except requests.exceptions.InvalidJSONError:  # an answer, but not JSON
+        # "from None" keeps the original, which holds the body, out of tracebacks.
+        logger.warning("Upstream returned a body that is not JSON")
+        raise HTTPException(
+            status_code=502, detail="upstream patient-flags request failed"
+        ) from None
     except requests.RequestException as exc:  # network/timeout
         # Log the exception type only; the str(exc) embeds the URL + NHS number.
         logger.warning("Upstream patient-flags request error: %s", type(exc).__name__)
@@ -145,11 +176,18 @@ def get_patient_flag(nhs_number: str, code: str = NRAF_CODE) -> InternalRecord:
         raise HTTPException(status_code=502, detail="upstream patient-flags request failed")
 
     try:
-        record = fhir_bundle_to_internal(bundle, requested_code=code)
+        record = fhir_bundle_to_internal(
+            bundle, requested_code=code, requested_nhs_number=nhs_number
+        )
         _record_adapter.dump_json(_record_adapter.validate_python(record))
         return record
     except UnsupportedFlagTypeError as exc:
         logger.warning("Upstream returned a Bundle for another flag type")
+        raise HTTPException(
+            status_code=502, detail="upstream patient-flags request failed"
+        ) from exc
+    except PatientMismatchError as exc:
+        logger.warning("Upstream returned a Bundle about another patient")
         raise HTTPException(
             status_code=502, detail="upstream patient-flags request failed"
         ) from exc
