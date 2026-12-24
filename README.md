@@ -109,8 +109,8 @@ ra-flag 9449306753 --raw
 | Argument | Effect |
 |----------|--------|
 | `nhs_number` | The NHS number to look up in the sandbox. The CLI does not validate it, but refuses a Bundle about anyone else |
-| `--from-file PATH` | Converts a saved Bundle and makes no network call. If you also give an NHS number, the Bundle must be about that patient |
-| `--code CODE` | The category to request. Only `NRAF`, the default, is valid. Any other value stops the CLI with exit code 2 before it makes a call |
+| `--from-file PATH` | Converts a saved Bundle and makes no network call. If you also give an NHS number, the Bundle must be a search result about that patient. On its own, it also reads a Bundle that the write converter built, such as `examples/internal_to_fhir/output.fhir.json` |
+| `--code CODE` | The category to request, or that the search behind a saved file requested. Only `NRAF`, the default, is valid. Any other value stops the CLI with exit code 2 before it makes a call |
 | `--raw` | Prints the raw Bundle before the converted JSON |
 
 You must supply either an NHS number or `--from-file`. The CLI prints a one-line error to stderr and exits with code 1 when:
@@ -194,9 +194,10 @@ transaction_bundle = internal_to_fhir_bundle({
 ## Limits to know before you rely on it
 
 - **The converter reads `NRAF` only.** The CLI and the HTTP service refuse `FGM` and `CP-IS`, and the read converter raises `UnsupportedFlagTypeError` for a [Bundle about another flag type](docs/data-model.md#why-the-converter-skips-fgm-and-cp-is-resources). `flag.present: false` says nothing about those flags.
-- **Tell the read converter which code you requested.** Pass `requested_code` to `fhir_bundle_to_internal()`, and it refuses any code except `NRAF`. Without it, the converter relies on the Bundle's `self` link. An `FGM` or `CP-IS` search can then read as `flag.present: false` if the link leaves out the code, or if the Bundle is empty and has no link. The same limit applies to `--from-file`.
+- **Tell the read converter which code you requested.** Pass `requested_code` to `fhir_bundle_to_internal()`, and it refuses any code except `NRAF`. Without it, the converter relies on the Bundle's `self` link. An `FGM` or `CP-IS` search can then read as `flag.present: false` if the link leaves out the code. The same limit applies to `--from-file` without `--code`.
 - **Tell the read converter whose record you requested.** Pass `requested_nhs_number`, and it raises `PatientMismatchError` if any of the Bundle is about another patient. Without it, the converter can only check that the Bundle names one patient throughout.
 - **An unfiltered read shows only whether the flag exists.** Without `code`, the service returns no supporting resources, so the adjustments, impairments and conditions are empty even when the patient has them. Request `code=NRAF` for the detail. The Python client leaves `code` out unless you pass it.
+- **An incomplete record can look complete.** The converter checks that every part the indicator names is there. An indicator that [names no parts](docs/data-model.md#malformed-bundles) proves nothing about them.
 - **Some clinical content is lost without an error.** The read converter drops `clinicalStatus`, so a condition that is no longer active looks active, and the write converter always writes `active`.
 - **The sandbox rejects a create without provenance.** `internal_to_fhir_bundle()` builds the Bundle anyway, and the sandbox returns HTTP 400 (seen in the sandbox on 23 December 2026). Supply `recordedBy` and `organisation`, either for the whole record or for each part and the flag.
 - **Nothing here sends a write.** The package builds the Bundle, and only the live tests post one, to the sandbox.
@@ -216,7 +217,9 @@ transaction_bundle = internal_to_fhir_bundle({
 | `PatientMismatchError`, or `the Bundle is about another patient` | The Bundle names a patient other than the one you requested, or more than one | Check the NHS number and fetch the Bundle again. Do not use the record |
 | `the service returned HTTP status 302`, or another 3xx status | The address in `base_url` redirects. The client does not follow, because that would send the NHS number elsewhere | Correct `base_url` |
 | `ValueError: Expected a FHIR Bundle resource` | The input to the read converter is another resource, often an `OperationOutcome` | Check `resourceType` before converting |
-| `ValueError: internal input must include 'nhsNumber'` | The record has no NHS number | Add `nhsNumber` |
+| `ValueError: internal input must include a valid 10-digit 'nhsNumber'` | The NHS number is missing or is not valid. Spaces and a wrong check digit both make it invalid | Correct `nhsNumber` |
+| `ValueError: 'present' must be true or false` | `flag.present` is another value, such as `"false"` or `0` | Use a boolean, or leave it out |
+| `ValueError: every adjustment must have a 'categoryCode'` | An adjustment has no category | Add the `RA-AdjustmentCategory` code |
 | `ValueError: the record says that the flag is not 'present'` | The record has `flag.present: false`, but the write converter always builds an NRAF Flag | Do not write the record. To create a flag, leave `present` out |
 | `ValueError: every adjustment, impairment and condition must have a 'code'` | A part of the record has no `code.code` | Add the code |
 | HTTP 400 with `contained - error: Field required` when you post a Bundle | The record has no provenance (seen in the sandbox on 23 December 2026) | Add `recordedBy` and `organisation` |

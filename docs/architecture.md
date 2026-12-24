@@ -17,7 +17,7 @@ The design is small, stateless and layered by intention. It also isolates the pa
 | internal -> FHIR | [`internal_to_fhir.py`](../src/patient_flag/internal_to_fhir.py) | Build an England-profiled `transaction` Bundle from internal JSON (write path) | Stateless. Generates a Bundle id, and a `recorded` time when the provenance has none |
 | Code systems | [`codes.py`](../src/patient_flag/codes.py) | Single source of code systems, England profiles and category codes | Constants |
 | Internal model | [`models.py`](../src/patient_flag/models.py) | Typed contract (`TypedDict` classes) for the internal shape | Types |
-| NHS number check | [`nhs.py`](../src/patient_flag/nhs.py) | Validate the length, digits and modulus-11 check digit. Only the HTTP harness calls it | Pure, stateless |
+| NHS number check | [`nhs.py`](../src/patient_flag/nhs.py) | Validate the length, digits and modulus-11 check digit. The HTTP harness and the write converter call it | Pure, stateless |
 | HTTP client | [`client.py`](../src/patient_flag/client.py) | Read-only `GET /PatientFlag`, with the marked authentication seam | Stateless, read-only |
 | Environment/headers | [`config.py`](../src/patient_flag/config.py) | Base URL for each environment, and the NHS context headers | Config |
 | HTTP harness | [`api.py`](../src/patient_flag/api.py) | FastAPI service for the read chain, with error mapping that hides patient data | Stateless |
@@ -43,7 +43,7 @@ The POC isolates the parts that a production version would replace or extend, so
 
 - **Patient-identifiable data stays out of the HTTP harness's error responses and logs.** It maps upstream failures to generic messages and logs only a status code or exception type. It also redacts NHS numbers from access logs. Keep this rule in any production version. The [security policy](../SECURITY.md#handling-of-patient-data) gives the limits, including what the CLI prints.
 - **The NHS number is in the request path.** The harness uses `/patient-flag/{nhs_number}`, which is acceptable here only because the sandbox data is synthetic. A production design should prefer the identifier in a request body or header. It should also ensure that every log, proxy and tracing tool redacts the identifier.
-- **The HTTP harness checks the modulus-11 check digit of each NHS number**, not just its length, so it rejects transposition typos. The CLI and the library functions do not check it.
+- **The HTTP harness checks the modulus-11 check digit of each NHS number**, not just its length, so it rejects transposition typos. The write converter checks it too, but the CLI, the client and the read converter do not.
 - **Each upstream request carries a fresh `X-Request-ID`**, to correlate calls.
 - **A change is a delete followed by a create.** The OpenAPI specification (OAS) gives no way to update an individual supporting resource, so a production write flow must be idempotent (safe to repeat). A repeated `POST /PatientFlag` [merges into the existing flag](api-reference.md#post-patientflag), but the OAS does not say what a repeated `POST /Flag` or `POST /Condition` does, so allow for duplicates. The POC has no write flow, so this hazard remains open.
 

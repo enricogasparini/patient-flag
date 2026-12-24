@@ -34,7 +34,7 @@ This is the **write** path. `patient_flag.internal_to_fhir.internal_to_fhir_bund
 
 | File | What it is |
 |------|------------|
-| `input.internal.json` | An internal RA record with flag notes and provenance, plus one adjustment, one impairment and one condition. The converter needs only `nhsNumber`, but the sandbox [rejects a create without provenance](../docs/data-model.md#what-the-sandbox-needs-beyond-the-converter) (seen in the sandbox on 23 December 2026) |
+| `input.internal.json` | An internal RA record with flag notes and provenance, plus one adjustment, one impairment and one condition. The converter needs only `nhsNumber`, a `code` for each part and a `categoryCode` for each adjustment, but the sandbox [rejects a create without provenance](../docs/data-model.md#what-the-sandbox-needs-beyond-the-converter) (seen in the sandbox on 23 December 2026) |
 | `output.fhir.json` | The generated FHIR transaction Bundle. The Bundle has the fixed id `example-bundle`, and the resources have no ids because the server allocates them on a real call |
 
 The sandbox **accepts this create payload (HTTP 201)** but stores nothing. See [the limits of a sandbox result](../docs/api-reference.md#sandbox-what-it-can-and-cannot-prove).
