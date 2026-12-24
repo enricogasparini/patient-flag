@@ -63,7 +63,9 @@ def test_sandbox_read_returns_nraf_record():
     bundle = client.get_patient_flags(TEST_NHS_NUMBER, code="NRAF")
 
     assert bundle.get("resourceType") == "Bundle"
-    internal = fhir_bundle_to_internal(bundle)
+    internal = fhir_bundle_to_internal(
+        bundle, requested_code="NRAF", requested_nhs_number=TEST_NHS_NUMBER
+    )
     assert internal["nhsNumber"] == TEST_NHS_NUMBER
     assert internal["flag"]["present"] is True
     assert internal["flag"]["category"] == "NRAF"

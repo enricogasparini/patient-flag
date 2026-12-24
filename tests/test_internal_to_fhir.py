@@ -212,6 +212,23 @@ def test_missing_nhs_number_raises():
         internal_to_fhir_bundle({"adjustments": []})
 
 
+def test_record_without_the_flag_is_never_written_as_an_active_flag():
+    # A read that found no flag gives such a record.
+    record = {"nhsNumber": "9449306753", "flag": {"present": False, "status": None}}
+    with pytest.raises(ValueError, match="present"):
+        internal_to_fhir_bundle(record)
+
+
+@pytest.mark.parametrize("part", ["adjustments", "impairments", "conditions"])
+@pytest.mark.parametrize(
+    "code", [None, {}, {"code": None}, {"code": ""}, {"display": "text only"}], ids=str
+)
+def test_part_without_a_code_is_refused(part, code):
+    record = {"nhsNumber": "9449306753", part: [{"categoryCode": "001", "code": code}]}
+    with pytest.raises(ValueError, match="code"):
+        internal_to_fhir_bundle(record)
+
+
 def test_empty_record_produces_indicator_only():
     bundle = internal_to_fhir_bundle({"nhsNumber": "9449306753"})
     assert len(bundle["entry"]) == 1

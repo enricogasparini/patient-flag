@@ -154,13 +154,15 @@ def test_operation_outcome_body_is_never_printed(monkeypatch, capsys, raw):
         ["x"],
         "text",
         {"resourceType": "Patient"},
-        {"resourceType": "Bundle", "entry": [None]},
-        {"resourceType": "Bundle", "link": [None]},
+        {"resourceType": "Bundle"},
+        {"resourceType": "Bundle", "type": "searchset", "entry": [None]},
+        {"resourceType": "Bundle", "type": "searchset", "link": [None]},
         {
             "resourceType": "Bundle",
+            "type": "searchset",
             "link": [{"relation": "self", "url": "http://[9449306753/PatientFlag"}],
         },
-        {"resourceType": "Bundle", "id": "\ud800"},
+        {"resourceType": "Bundle", "type": "searchset", "id": "\ud800"},
     ],
 )
 def test_malformed_body_prints_one_line_error(monkeypatch, capsys, body):
@@ -203,4 +205,19 @@ def test_passes_requested_code_to_converter(monkeypatch):
     monkeypatch.setattr(cli.PatientFlagsClient, "get_patient_flags", lambda *a, **k: bundle)
     monkeypatch.setattr(cli, "fhir_bundle_to_internal", convert)
     cli.main(["9449306753"])
-    assert convert.call_args.kwargs == {"requested_code": "NRAF"}
+    assert convert.call_args.kwargs == {
+        "requested_code": "NRAF",
+        "requested_nhs_number": "9449306753",
+    }
+
+
+@pytest.mark.parametrize("from_file", [[], ["--from-file", str(FIXTURE)]])
+def test_bundle_about_another_patient_prints_short_error(monkeypatch, capsys, from_file):
+    bundle = json.loads(FIXTURE.read_text(encoding="utf-8"))
+    monkeypatch.setattr(cli.PatientFlagsClient, "get_patient_flags", lambda *a, **k: bundle)
+
+    assert cli.main(["9694201438", "--raw", *from_file]) == 1
+
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert captured.err == "error: the Bundle is about another patient\n"

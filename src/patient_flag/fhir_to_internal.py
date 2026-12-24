@@ -22,12 +22,14 @@ one bundle (e.g. NRAF and FGM). This converter only emits the NRAF flag's parts
 and skips resources belonging to other flag types, so an FGM/CP-IS resource is
 never misclassified as a reasonable adjustment.
 
-This module is deliberately tolerant of partial data so the POC degrades
-gracefully against evolving sandbox payloads.
+A record that looks complete but is not can hide an adjustment that a patient needs.
+So the converter refuses a Bundle that is incomplete, that it cannot read in full, or
+that is about another patient. It tolerates missing optional elements only.
 """
 
 from __future__ import annotations
 
+import re
 from collections.abc import Collection
 from urllib.parse import parse_qs, urlsplit
 
@@ -54,6 +56,10 @@ from .models import (
 
 class UnsupportedFlagTypeError(ValueError):
     """The Bundle is about another flag type, so it cannot say whether NRAF is present."""
+
+
+class PatientMismatchError(ValueError):
+    """The Bundle is about another patient, or about more than one."""
 
 
 def _strip_reference(reference: str) -> str:
@@ -131,29 +137,52 @@ def _category_code(resource: FHIRResource, system: str) -> FHIRResource | None:
     return None
 
 
+def _flag_types(codeables: Collection[FHIRResource | None]) -> set[str]:
+    """Return the PatientFlagCategory codes, such as NRAF, in some CodeableConcepts."""
+    return {
+        coding["code"]
+        for codeable in codeables
+        for coding in (codeable or {}).get("coding") or []
+        if coding.get("system") == PATIENT_FLAG_CATEGORY_SYSTEM and coding.get("code")
+    }
+
+
+def _is_indicator(resource: FHIRResource) -> bool:
+    return resource["resourceType"] == "Flag" and NRAF_CODE in _flag_types([resource.get("code")])
+
+
 def _belongs_to_other_flag(resource: FHIRResource) -> bool:
     """True if the resource is tagged with a PatientFlagCategory other than NRAF.
 
     Used to skip FGM/CP-IS resources that appear alongside NRAF in an unfiltered
-    ``GET /PatientFlag`` response.
+    ``GET /PatientFlag`` response. The ``code`` of an indicator decides, and then
+    the ``category``.
     """
-    coding = _category_code(resource, PATIENT_FLAG_CATEGORY_SYSTEM) or _first_coding(
-        resource.get("code"), PATIENT_FLAG_CATEGORY_SYSTEM
-    )
-    return coding is not None and coding.get("code") != NRAF_CODE
+    types = _flag_types([resource.get("code")]) or _flag_types(resource.get("category") or [])
+    return bool(types) and NRAF_CODE not in types
 
 
 def _flag_detail_refs(flag: FHIRResource) -> dict[str, str | None]:
-    """Return {resource_id: type} from a Flag's flag-detail extensions."""
+    """Return {resource_id: type} from a Flag's flag-detail extensions.
+
+    :raises ValueError: if an extension does not name its part.
+    """
     refs: dict[str, str | None] = {}
     for ext in flag.get("extension", []) or []:
         if ext.get("url") != FLAG_DETAIL_URL:
             continue
         value_ref = ext.get("valueReference") or {}
         rid = _strip_reference(value_ref.get("reference", ""))
-        if rid:
-            refs[rid] = value_ref.get("type")
+        if not rid:
+            raise ValueError("flag-detail does not name a part")
+        refs[rid] = value_ref.get("type")
     return refs
+
+
+def _query(link: FHIRResource) -> dict[str, list[str]]:
+    """Return the query parameters of a link, with lower-case names."""
+    query = parse_qs(urlsplit(link["url"]).query, keep_blank_values=True)
+    return {k.lower(): v for k, v in query.items()}
 
 
 def _self_link_covers_nraf(link: FHIRResource) -> bool:
@@ -161,70 +190,119 @@ def _self_link_covers_nraf(link: FHIRResource) -> bool:
 
     :raises ValueError: if the link does not show what the search asked for.
     """
-    url = urlsplit(link["url"])
-    query = {k.lower(): v for k, v in parse_qs(url.query, keep_blank_values=True).items()}
+    query = _query(link)
     if set(query.get("code", [NRAF_CODE])) != {NRAF_CODE}:
         return False
-    if not url.path.endswith("/PatientFlag") or "patient" not in query:
+    if not urlsplit(link["url"]).path.endswith("/PatientFlag") or "patient" not in query:
         raise ValueError("self link is not a PatientFlag search")
     return True
 
 
-def _may_be_damaged_indicator(resource: FHIRResource) -> bool:
-    """True if a resource is neither a known part nor clearly about something else."""
-    resource_type = resource["resourceType"]
-    if not isinstance(resource_type, str) or not resource_type:
-        return True
-    if resource_type == "Condition" or _belongs_to_other_flag(resource):
-        return False
-    if resource_type == "Flag":
-        return _category_code(resource, ADJUSTMENT_CATEGORY_SYSTEM) is None
-    return _category_code(resource, PATIENT_FLAG_CATEGORY_SYSTEM) is not None
+def _read_entries(bundle: FHIRResource) -> list[FHIRResource]:
+    """Return the entries of a Bundle that holds the whole result.
 
-
-def _covers_nraf(bundle: FHIRResource) -> bool:
-    """True if a Bundle without an NRAF indicator shows that the patient has none.
-
-    A search for another flag type (e.g. ``code=FGM``) says nothing about NRAF. The
-    ``self`` link records what the search asked for. Without that link, resources
-    for another flag type mean the Bundle cannot be trusted to cover NRAF.
-
-    :raises ValueError: if part of the Bundle is unreadable or missing, so an NRAF
-        flag could be there unseen.
+    :raises ValueError: if part of the result is missing, or an entry is unreadable.
     """
-    entries = bundle.get("entry") or []
+    entries = bundle.get("entry")
+    if entries is None:
+        entries = []
+    if not isinstance(entries, list):
+        raise ValueError("Bundle entry is not a list")
     if (bundle.get("total") or 0) > len(entries):
         raise ValueError("Bundle has fewer entries than its total")
-    resources = [entry["resource"] for entry in entries]
-    for resource in resources:
-        if _may_be_damaged_indicator(resource):
+    if any(link.get("relation") == "next" for link in _links(bundle)):
+        raise ValueError("Bundle is one page of a longer result")
+    for entry in entries:
+        resource_type = entry["resource"]["resourceType"]
+        if not isinstance(resource_type, str) or not resource_type:
             raise ValueError("Bundle has an unreadable resource")
+        if resource_type == "OperationOutcome":
+            _check_outcome(entry["resource"])
+    return entries
 
+
+def _links(bundle: FHIRResource) -> list[FHIRResource]:
     links = bundle.get("link")
     if links is not None and not isinstance(links, list):
         raise ValueError("Bundle link is not a list")
-    if any(link.get("relation") == "next" for link in links or []):
-        raise ValueError("Bundle is one page of a longer result")
-    self_links = [link for link in links or [] if link.get("relation") == "self"]
-    if self_links:
-        return all(_self_link_covers_nraf(link) for link in self_links)
-    return not any(_belongs_to_other_flag(resource) for resource in resources)
+    return links or []
 
 
-def _find_indicator_flag(bundle: FHIRResource) -> FHIRResource | None:
-    """The indicator is the NRAF-coded Flag (preferring one with flag-detail refs)."""
-    candidate = None
-    for entry in bundle.get("entry", []) or []:
-        resource = entry.get("resource") or {}
-        if resource.get("resourceType") != "Flag":
-            continue
-        code_coding = _first_coding(resource.get("code"), PATIENT_FLAG_CATEGORY_SYSTEM)
-        if not (code_coding and code_coding.get("code") == NRAF_CODE):
-            continue
-        if _flag_detail_refs(resource):
-            return resource
-        candidate = candidate or resource
-    return candidate
+def _check_outcome(outcome: FHIRResource) -> None:
+    """Refuse a search result in which the server reports a problem with the search."""
+    severities = {issue["severity"] for issue in outcome.get("issue") or []}
+    if not severities or not severities <= {"information", "warning"}:
+        raise ValueError("The search reported an error")
+
+
+def _check_patient(
+    resources: list[FHIRResource], self_links: list[FHIRResource], requested: str | None
+) -> None:
+    """Check that everything in a Bundle is about one patient, the one requested.
+
+    :raises PatientMismatchError: if anything is about someone else.
+    :raises ValueError: if part of an NRAF flag does not say whom it is about.
+    """
+    found = {requested} if requested is not None else set()
+    for link in self_links:
+        found |= {_strip_reference(value) for value in _query(link)["patient"]}
+    for resource in resources:
+        reference = (resource.get("subject") or {}).get("reference") or ""
+        if _is_part(resource) or _is_indicator(resource):
+            if not reference:
+                raise ValueError("Part of the flag does not name its patient")
+            found.add(_strip_reference(reference))
+        elif number := re.search(r"\d{10}$", reference):
+            # Another flag, or a resource that the converter ignores.
+            found.add(number.group())
+    if len(found) > 1:
+        raise PatientMismatchError("The Bundle is about another patient")
+
+
+def _is_part(resource: FHIRResource) -> bool:
+    """True for an adjustment, impairment or condition of the NRAF flag.
+
+    :raises ValueError: if the resource could be part of the flag, or a damaged
+        indicator, but the converter cannot tell what it is.
+    """
+    if _is_indicator(resource) or _belongs_to_other_flag(resource):
+        return False
+    resource_type = resource["resourceType"]
+    if resource_type == "Condition":
+        return True
+    category = _category_code(resource, ADJUSTMENT_CATEGORY_SYSTEM)
+    if resource_type == "Flag" and category and category.get("code"):
+        return True
+    if resource_type == "Flag" or _category_code(resource, PATIENT_FLAG_CATEGORY_SYSTEM):
+        raise ValueError("Bundle has a resource that cannot be classified")
+    return False
+
+
+def _choose_indicator(indicators: list[FHIRResource]) -> FHIRResource | None:
+    """Return the NRAF indicator, preferring one with flag-detail refs.
+
+    :raises ValueError: if there are several, and they give a different status or notes.
+    """
+    for other in indicators[1:]:
+        if other.get("status") != indicators[0].get("status") or (
+            _extension_notes(other) != _extension_notes(indicators[0])
+        ):
+            raise ValueError("Bundle has NRAF indicators that disagree")
+    return next((i for i in indicators if _flag_detail_refs(i)), next(iter(indicators), None))
+
+
+def _check_named_parts(indicators: list[FHIRResource], entries: list[FHIRResource]) -> None:
+    """Check that the Bundle holds every part that an indicator names."""
+    named = {rid for indicator in indicators for rid in _flag_detail_refs(indicator)}
+    held = {
+        _strip_reference(name)
+        for entry in entries
+        if _is_part(entry["resource"])
+        for name in (entry["resource"].get("id"), entry.get("fullUrl"))
+        if name
+    }
+    if not named <= held:
+        raise ValueError("Bundle leaves out a part that the indicator names")
 
 
 def _extension_notes(resource: FHIRResource) -> list[Note]:
@@ -283,7 +361,10 @@ def _subject_nhs_number(resource: FHIRResource) -> str | None:
 
 
 def fhir_bundle_to_internal(
-    bundle: FHIRResource, *, requested_code: str | None = None
+    bundle: FHIRResource,
+    *,
+    requested_code: str | None = None,
+    requested_nhs_number: str | None = None,
 ) -> InternalRecord:
     """Convert an NRAF Patient Flags FHIR Bundle into the internal representation.
 
@@ -295,7 +376,11 @@ def fhir_bundle_to_internal(
 
     :param requested_code: the ``code`` the search asked for, if known. Pass it when
         you can: a Bundle alone does not always show what the search covered.
-    :raises ValueError: if the input is not a FHIR Bundle, or is malformed.
+    :param requested_nhs_number: the patient that the search asked for, if known. Pass
+        it when you can: without it, only a Bundle that disagrees with itself about
+        the patient is refused.
+    :raises ValueError: if the input is not a FHIR Bundle, is malformed or is incomplete.
+    :raises PatientMismatchError: if any of the Bundle is about another patient.
     :raises UnsupportedFlagTypeError: if the Bundle is about another flag type, so
         it cannot say whether the patient has an NRAF flag.
     """
@@ -306,8 +391,8 @@ def fhir_bundle_to_internal(
             "The search was for another flag type; this converter reads NRAF only"
         )
     try:
-        return _convert_bundle(bundle)
-    except UnsupportedFlagTypeError:
+        return _convert_bundle(bundle, requested_code, requested_nhs_number)
+    except (UnsupportedFlagTypeError, PatientMismatchError):
         raise
     except (AttributeError, LookupError, TypeError, ValueError):
         # Untrusted JSON of the wrong shape. Drop the original exception: its text
@@ -315,18 +400,37 @@ def fhir_bundle_to_internal(
         raise ValueError("The FHIR Bundle is malformed") from None
 
 
-def _convert_bundle(bundle: FHIRResource) -> InternalRecord:
-    entries = bundle.get("entry")
-    if entries is not None and not isinstance(entries, list):
-        raise ValueError("Bundle entry is not a list")
-
-    indicator = _find_indicator_flag(bundle)
-    if indicator is None and not _covers_nraf(bundle):
+def _convert_bundle(
+    bundle: FHIRResource, requested_code: str | None, requested_nhs_number: str | None
+) -> InternalRecord:
+    entries = _read_entries(bundle)
+    resources = [entry["resource"] for entry in entries]
+    self_links = [link for link in _links(bundle) if link.get("relation") == "self"]
+    if not all(_self_link_covers_nraf(link) for link in self_links):
         raise UnsupportedFlagTypeError(
             "The Bundle is about another flag type; this converter reads NRAF only"
         )
 
-    nhs_number: str | None = _subject_nhs_number(indicator) if indicator else None
+    indicators = [resource for resource in resources if _is_indicator(resource)]
+    indicator = _choose_indicator(indicators)
+    is_search = requested_code is not None or requested_nhs_number is not None
+    if bundle.get("type") != "searchset" and (
+        # The Bundle that the write converter builds can be read back.
+        is_search or indicator is None or bundle.get("type") != "transaction"
+    ):
+        raise ValueError("Bundle is not a search result")
+    if indicator is None and not self_links and any(map(_belongs_to_other_flag, resources)):
+        raise UnsupportedFlagTypeError(
+            "The Bundle does not show whether the search covered NRAF; it has other flag types"
+        )
+
+    _check_patient(resources, self_links, requested_nhs_number)
+    nhs_number = _subject_nhs_number(indicator) if indicator else None
+
+    # Without a code, the service returns indicators only, so parts can be missing.
+    unfiltered = requested_code is None and any("code" not in _query(link) for link in self_links)
+    if not unfiltered:
+        _check_named_parts(indicators, entries)
 
     adjustments: list[Adjustment] = []
     impairments: list[SupportingResource] = []
@@ -336,23 +440,18 @@ def _convert_bundle(bundle: FHIRResource) -> InternalRecord:
     # both the live sandbox response and the OAS example. Resources belonging to a
     # different flag type (FGM/CP-IS) are skipped so they are never surfaced as
     # reasonable adjustments.
-    for entry in bundle.get("entry", []) or []:
-        resource = entry.get("resource") or {}
-        if resource is indicator or _belongs_to_other_flag(resource):
-            continue
-        if nhs_number is None:
-            nhs_number = _subject_nhs_number(resource)
+    for resource in filter(_is_part, resources):
+        if resource["resourceType"] == "Flag":
+            adjustments.append(_convert_adjustment(resource))
+        elif _first_coding(resource.get("code"), CONDITION_CODE_SYSTEM):
+            impairments.append(_convert_impairment(resource))
+        else:
+            conditions.append(_convert_condition(resource))
 
-        resource_type = resource.get("resourceType")
-        if resource_type == "Flag":
-            # Only a genuine adjustment Flag carries an RA-AdjustmentCategory.
-            if _category_code(resource, ADJUSTMENT_CATEGORY_SYSTEM):
-                adjustments.append(_convert_adjustment(resource))
-        elif resource_type == "Condition":
-            if _first_coding(resource.get("code"), CONDITION_CODE_SYSTEM):
-                impairments.append(_convert_impairment(resource))
-            else:
-                conditions.append(_convert_condition(resource))
+    if any(
+        not (part["code"] or {}).get("code") for part in [*adjustments, *impairments, *conditions]
+    ):
+        raise ValueError("Bundle has a part without a code")
 
     if indicator is None and (adjustments or impairments or conditions):
         # The patient has flag data, so "not present" would be wrong.

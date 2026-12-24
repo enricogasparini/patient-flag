@@ -21,7 +21,11 @@ import requests
 
 from .client import PatientFlagsClient
 from .config import NRAF_CODE
-from .fhir_to_internal import UnsupportedFlagTypeError, fhir_bundle_to_internal
+from .fhir_to_internal import (
+    PatientMismatchError,
+    UnsupportedFlagTypeError,
+    fhir_bundle_to_internal,
+)
 
 
 def _fail(message: str) -> int:
@@ -40,7 +44,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "nhs_number",
         nargs="?",
-        help="10-digit NHS number to look up in the sandbox",
+        help="10-digit NHS number to look up in the sandbox. With --from-file, the number "
+        "that the file must be about",
     )
     parser.add_argument(
         "--from-file",
@@ -92,10 +97,16 @@ def main(argv: list[str] | None = None) -> int:
         return _fail("got an OperationOutcome (an error) instead of a Bundle")
 
     try:
-        internal = _to_json(fhir_bundle_to_internal(bundle, requested_code=args.code))
+        internal = _to_json(
+            fhir_bundle_to_internal(
+                bundle, requested_code=args.code, requested_nhs_number=args.nhs_number
+            )
+        )
         raw = _to_json(bundle)
     except UnsupportedFlagTypeError:
         return _fail("the Bundle is about another flag type; this converter reads NRAF only")
+    except PatientMismatchError:
+        return _fail("the Bundle is about another patient")
     except ValueError:
         return _fail("the input is not a readable FHIR Bundle")
 

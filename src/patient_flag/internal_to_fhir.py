@@ -111,10 +111,11 @@ def _contained_provenance(provenance: Provenance | None) -> list[FHIRResource]:
 
 
 def _coding(code: Mapping[str, Any] | None) -> FHIRResource:
-    if not code:
-        return {"coding": []}
+    """Build the ``code`` of a part. A part without one says nothing, so it is refused."""
+    if not code or not code.get("code"):
+        raise ValueError("every adjustment, impairment and condition must have a 'code'")
     out = {k: v for k, v in code.items() if k in ("system", "code", "display") and v is not None}
-    return {"coding": [out]} if out else {"coding": []}
+    return {"coding": [out]}
 
 
 def _note_elements(notes: list[Note] | None) -> list[FHIRResource]:
@@ -204,6 +205,8 @@ def internal_to_fhir_bundle(
         Bundle ``id`` on create (a missing id is rejected with HTTP 400
         ``INVALID_REQUEST_BODY``), so one is always emitted.
     :returns: a FHIR ``transaction`` Bundle.
+    :raises ValueError: if the record has no NHS number, says that the flag is not
+        present, or has a part without a code.
     """
     nhs_number = internal.get("nhsNumber")
     if not nhs_number:
@@ -211,6 +214,11 @@ def internal_to_fhir_bundle(
 
     default_prov = internal.get("provenance")
     flag: FlagSummary = internal.get("flag") or {}
+    if flag.get("present") is False:
+        # The Bundle always holds an NRAF Flag, so it would create one for this patient.
+        raise ValueError(
+            "the record says that the flag is not 'present', so there is none to write"
+        )
 
     indicator: FHIRResource = {
         "resourceType": "Flag",

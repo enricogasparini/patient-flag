@@ -5,10 +5,13 @@ shape (path, params, required NHS headers) rather than hitting the sandbox.
 """
 
 import json
+import threading
+from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 from unittest.mock import MagicMock
 
 import pytest
+import requests
 
 from patient_flag.client import PatientFlagsClient
 from patient_flag.config import INT_BASE_URL, SANDBOX_BASE_URL, UserContext
@@ -17,7 +20,7 @@ FIXTURE = Path(__file__).parent / "fixtures" / "nraf_bundle.json"
 
 
 def _mock_session_returning(payload: dict) -> MagicMock:
-    response = MagicMock()
+    response = MagicMock(status_code=200)
     response.json.return_value = payload
     response.raise_for_status.return_value = None
     session = MagicMock()
@@ -74,6 +77,57 @@ def test_refuses_explicit_placeholder_context_for_non_sandbox():
     # Even an explicitly-passed placeholder context (the default) is rejected.
     with pytest.raises(ValueError):
         PatientFlagsClient(base_url=INT_BASE_URL, user_context=UserContext())
+
+
+@pytest.mark.parametrize(
+    "base_url",
+    [
+        "https://sandbox.api.service.nhs.uk.x.test/patient-flags-api/FHIR/R4",
+        "https://sandbox.api.service.nhs.uk@x.test/patient-flags-api/FHIR/R4",
+        "https://x.test\\@sandbox.api.service.nhs.uk/patient-flags-api/FHIR/R4",
+        "http://sandbox.api.service.nhs.uk/patient-flags-api/FHIR/R4",
+        "https://sandbox.api.service.nhs.uk:8443/patient-flags-api/FHIR/R4",
+        "",
+    ],
+)
+def test_refuses_placeholder_identity_unless_the_host_is_exactly_the_sandbox(base_url):
+    with pytest.raises(ValueError, match="real UserContext"):
+        PatientFlagsClient(base_url=base_url)
+
+
+def test_sandbox_host_is_not_case_sensitive():
+    PatientFlagsClient(base_url=SANDBOX_BASE_URL.replace("sandbox.api", "Sandbox.API"))
+
+
+def test_a_redirect_never_reaches_the_other_host():
+    """The NHS number and the identity headers must not follow a redirect."""
+    seen = []
+
+    class Handler(BaseHTTPRequestHandler):
+        def do_GET(self):
+            seen.append(self.path)
+            self.send_response(302)
+            self.send_header("Location", f"http://localhost:{self.server.server_port}/other")
+            self.end_headers()
+
+        def log_message(self, *args):
+            pass
+
+    server = HTTPServer(("127.0.0.1", 0), Handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        client = PatientFlagsClient(
+            base_url=f"http://127.0.0.1:{server.server_port}",
+            user_context=UserContext(is_placeholder=False),
+        )
+        with pytest.raises(requests.HTTPError) as exc:
+            client.get_patient_flags("9449306753", code="NRAF")
+    finally:
+        server.shutdown()
+        server.server_close()
+    assert seen == ["/PatientFlag?patient=9449306753&code=NRAF"]
+    assert exc.value.response.status_code == 302
+    assert "9449306753" not in str(exc.value)
 
 
 def test_real_context_allowed_for_non_sandbox():

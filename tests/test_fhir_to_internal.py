@@ -12,10 +12,15 @@ import pytest
 from patient_flag.codes import (
     ADJUSTMENT_CATEGORY_SYSTEM,
     CONDITION_CODE_SYSTEM,
+    FLAG_NOTES_URL,
     PATIENT_FLAG_CATEGORY_SYSTEM,
     SNOMED_SYSTEM,
 )
-from patient_flag.fhir_to_internal import UnsupportedFlagTypeError, fhir_bundle_to_internal
+from patient_flag.fhir_to_internal import (
+    PatientMismatchError,
+    UnsupportedFlagTypeError,
+    fhir_bundle_to_internal,
+)
 
 FIXTURE = Path(__file__).parent / "fixtures" / "nraf_bundle.json"
 
@@ -148,7 +153,7 @@ def test_fgm_indicator_not_misclassified_as_adjustment():
         "resourceType": "Bundle",
         "type": "searchset",
         "entry": [
-            _flag(PATIENT_FLAG_CATEGORY_SYSTEM, "FGM", categories=[_nraf_cat()], fid="fgm"),
+            _fgm_flag(),
             _flag(PATIENT_FLAG_CATEGORY_SYSTEM, "NRAF", categories=[_nraf_cat()], fid="nraf"),
             _flag(SNOMED_SYSTEM, "520491000000109", categories=[_adj_cat(), _nraf_cat()], fid="a"),
         ],
@@ -254,6 +259,7 @@ def test_indicator_with_flag_detail_preferred_over_plain():
             "valueReference": {"reference": "urn:uuid:x", "type": "Adjustment"},
         }
     ]
+    part = _flag(SNOMED_SYSTEM, "111", categories=[_adj_cat(), _nraf_cat()], fid="x")
     bundle = {
         "resourceType": "Bundle",
         "type": "searchset",
@@ -266,31 +272,59 @@ def test_indicator_with_flag_detail_preferred_over_plain():
                 fid="withdetail",
                 extension=detail,
             ),
+            part,
         ],
     }
     out = fhir_bundle_to_internal(bundle)
     assert out["flag"]["flagId"] == "withdetail"
 
 
-# --- defensive tolerance of malformed input ---------------------------------
+# --- a Bundle that cannot be read in full is refused --------------------------
 
 
-def test_malformed_entries_tolerated():
-    bundle = {
-        "resourceType": "Bundle",
-        "type": "searchset",
-        "entry": [
-            {},  # no resource
-            {"resource": {}},  # empty resource
-            {"resource": {"resourceType": "Flag"}},  # flag with no code/category
-            _flag(PATIENT_FLAG_CATEGORY_SYSTEM, "NRAF", categories=[_nraf_cat()], fid="nraf"),
-            {"resource": {"resourceType": "Condition"}},  # condition with no code
-        ],
-    }
-    out = fhir_bundle_to_internal(bundle)
+def _indicator(**fields):
+    entry = _flag(PATIENT_FLAG_CATEGORY_SYSTEM, "NRAF", categories=[_nraf_cat()], fid="nraf")
+    entry["resource"].update(fields)
+    return entry
+
+
+@pytest.mark.parametrize(
+    "entry",
+    [
+        {},
+        {"resource": {}},
+        {"resource": {"resourceType": "Flag", "subject": {"reference": PATIENT_REF}}},
+        {"resource": {"resourceType": "Condition", "subject": {"reference": PATIENT_REF}}},
+        _flag(SNOMED_SYSTEM, "111", categories=[_nraf_cat()]),
+        _flag(SNOMED_SYSTEM, "111", categories=[_adj_cat(None), _nraf_cat()]),
+        _flag(SNOMED_SYSTEM, None, categories=[_adj_cat(), _nraf_cat()]),
+        _flag(
+            SNOMED_SYSTEM,
+            "111",
+            categories=[
+                {
+                    "coding": [
+                        {"system": ADJUSTMENT_CATEGORY_SYSTEM.replace("https", "http"), "code": "1"}
+                    ]
+                },
+                _nraf_cat(),
+            ],
+        ),
+        _condition(SNOMED_SYSTEM, None),
+        _condition(CONDITION_CODE_SYSTEM, ""),
+        {"resource": {"resourceType": "Observation", "category": [_nraf_cat()]}},
+    ],
+)
+def test_unreadable_part_beside_an_indicator_is_refused(entry):
+    # Leaving the part out would make the record look complete.
+    with pytest.raises(ValueError):
+        fhir_bundle_to_internal(_searchset([_indicator(), entry]))
+
+
+def test_unrelated_resource_beside_an_indicator_is_ignored():
+    unrelated = {"resource": {"resourceType": "Organization", "id": "o"}}
+    out = fhir_bundle_to_internal(_searchset([_indicator(), unrelated]))
     assert out["flag"]["present"] is True
-    # The code-less Condition is classified as an underlying condition with null code.
-    assert out["conditions"] and out["conditions"][0]["code"] is None
 
 
 def test_missing_entry_key_tolerated():
@@ -412,8 +446,10 @@ def test_requested_nraf_converts():
         [{"relation": "self", "url": "http://[9449306753/PatientFlag?patient=1"}],
     ],
 )
-def test_unreadable_link_never_reads_as_not_present(link):
-    bundle = {"resourceType": "Bundle", "type": "searchset", "link": link, "entry": []}
+@pytest.mark.parametrize("with_indicator", [False, True])
+def test_unreadable_link_is_refused(link, with_indicator):
+    bundle = _searchset([_indicator()] if with_indicator else [])
+    bundle["link"] = link
     with pytest.raises(ValueError) as exc:
         fhir_bundle_to_internal(bundle)
     assert "9449306753" not in str(exc.value)
@@ -424,14 +460,23 @@ def test_unreadable_link_never_reads_as_not_present(link):
 MALFORMED_BODIES = [
     "text",
     5,
-    {"resourceType": "Bundle", "entry": {}},
-    {"resourceType": "Bundle", "entry": "x"},
-    {"resourceType": "Bundle", "entry": [None]},
-    {"resourceType": "Bundle", "entry": [{}]},
-    {"resourceType": "Bundle", "entry": [{"resource": "x"}]},
-    {"resourceType": "Bundle", "entry": [{"resource": {"resourceType": "Flag"}}]},
-    {"resourceType": "Bundle", "entry": [{"resource": {"resourceType": "Flag", "code": "x"}}]},
-    {"resourceType": "Bundle", "total": 1, "entry": []},
+    {"resourceType": "Bundle"},
+    {"resourceType": "Bundle", "type": "searchset", "entry": {}},
+    {"resourceType": "Bundle", "type": "searchset", "entry": "x"},
+    {"resourceType": "Bundle", "type": "searchset", "entry": [None]},
+    {"resourceType": "Bundle", "type": "searchset", "entry": [{}]},
+    {"resourceType": "Bundle", "type": "searchset", "entry": [{"resource": "x"}]},
+    {
+        "resourceType": "Bundle",
+        "type": "searchset",
+        "entry": [{"resource": {"resourceType": "Flag"}}],
+    },
+    {
+        "resourceType": "Bundle",
+        "type": "searchset",
+        "entry": [{"resource": {"resourceType": "Flag", "code": "x"}}],
+    },
+    {"resourceType": "Bundle", "type": "searchset", "total": 1, "entry": []},
 ]
 
 
@@ -512,3 +557,172 @@ def test_partial_result_without_an_indicator_is_refused(extra):
 def test_complete_result_with_a_total_reports_not_present():
     bundle = {**_searchset([_fgm_flag()], _UNFILTERED), "total": 1}
     assert fhir_bundle_to_internal(bundle)["flag"]["present"] is False
+
+
+# --- the whole reply, with an indicator in it ---------------------------------
+
+_NRAF_SEARCH = "https://x.test/PatientFlag?code=NRAF&patient=9449306753"
+OTHER_PATIENT = "9694201438"
+OTHER_REF = PATIENT_REF.replace("9449306753", OTHER_PATIENT)
+
+
+@pytest.mark.parametrize("arguments", [{}, {"requested_code": "NRAF"}])
+@pytest.mark.parametrize(
+    "change",
+    [
+        lambda b: b.update(total=5),
+        lambda b: b["link"].append({"relation": "next", "url": _NRAF_SEARCH + "&page=2"}),
+        lambda b: b.update(entry=[e for e in b["entry"] if "extension" in e["resource"]], total=2),
+        lambda b: b.update(entry=b["entry"][1:], total=3),
+        lambda b: b["entry"].append({}),
+    ],
+    ids=["total", "next link", "no conditions", "one part missing", "empty entry"],
+)
+def test_incomplete_result_with_an_indicator_is_refused(bundle, change, arguments):
+    change(bundle)
+    with pytest.raises(ValueError):
+        fhir_bundle_to_internal(bundle, **arguments)
+
+
+def test_named_part_can_match_by_full_url(bundle):
+    entry = bundle["entry"][0]
+    entry["fullUrl"] = "urn:uuid:" + entry["resource"].pop("id")
+    assert len(fhir_bundle_to_internal(bundle, requested_code="NRAF")["conditions"]) == 1
+
+
+def test_flag_detail_without_a_reference_is_refused(bundle):
+    detail = {"url": "http://hl7.org/fhir/StructureDefinition/flag-detail"}
+    for entry in bundle["entry"]:
+        if entry["resource"].get("extension"):
+            entry["resource"]["extension"].append(detail)
+    with pytest.raises(ValueError):
+        fhir_bundle_to_internal(bundle)
+
+
+def test_unfiltered_read_may_name_parts_that_it_leaves_out(bundle):
+    # Without a code, the service returns indicators only.
+    bundle["entry"] = [e for e in bundle["entry"] if e["resource"].get("extension")]
+    bundle["total"] = 1
+    bundle["link"][0]["url"] = _UNFILTERED
+    out = fhir_bundle_to_internal(bundle, requested_nhs_number="9449306753")
+    assert out["flag"]["present"] is True
+    assert out["adjustments"] == out["impairments"] == out["conditions"] == []
+    # A caller who asked for NRAF should have had the parts.
+    with pytest.raises(ValueError):
+        fhir_bundle_to_internal(bundle, requested_code="NRAF")
+
+
+def test_indicator_in_a_search_for_another_flag_type_is_refused():
+    url = "https://x.test/PatientFlag?code=FGM&patient=9449306753"
+    with pytest.raises(UnsupportedFlagTypeError):
+        fhir_bundle_to_internal(_searchset([_indicator()], url))
+
+
+# --- whose record it is -------------------------------------------------------
+
+
+def test_requested_patient_converts(bundle):
+    out = fhir_bundle_to_internal(bundle, requested_nhs_number="9449306753")
+    assert out["nhsNumber"] == "9449306753"
+
+
+def test_reply_about_another_patient_is_refused(bundle):
+    with pytest.raises(PatientMismatchError) as exc:
+        fhir_bundle_to_internal(bundle, requested_nhs_number=OTHER_PATIENT)
+    assert "9449306753" not in str(exc.value)
+    assert OTHER_PATIENT not in str(exc.value)
+
+
+@pytest.mark.parametrize("entries", [[], [_indicator()]])
+def test_self_link_about_another_patient_is_refused(entries):
+    url = f"https://x.test/PatientFlag?code=NRAF&patient={OTHER_PATIENT}"
+    with pytest.raises(PatientMismatchError):
+        fhir_bundle_to_internal(_searchset(entries, url), requested_nhs_number="9449306753")
+
+
+@pytest.mark.parametrize("position", range(4))
+def test_part_about_another_patient_is_refused_even_without_the_argument(bundle, position):
+    bundle["entry"][position]["resource"]["subject"]["reference"] = OTHER_REF
+    with pytest.raises(PatientMismatchError):
+        fhir_bundle_to_internal(bundle)
+
+
+@pytest.mark.parametrize("reference", [OTHER_REF, f"#patient-{OTHER_PATIENT}"])
+def test_other_flag_about_another_patient_is_refused(reference):
+    fgm = _fgm_flag()
+    fgm["resource"]["subject"]["reference"] = reference
+    with pytest.raises(PatientMismatchError):
+        fhir_bundle_to_internal(_searchset([_indicator(), fgm], _UNFILTERED))
+
+
+@pytest.mark.parametrize("subject", [None, {}, {"reference": ""}])
+@pytest.mark.parametrize("position", range(4))
+def test_part_without_a_patient_is_refused(bundle, position, subject):
+    bundle["entry"][position]["resource"]["subject"] = subject
+    with pytest.raises(ValueError):
+        fhir_bundle_to_internal(bundle)
+
+
+# --- more than one indicator --------------------------------------------------
+
+
+def _note(text):
+    annotation = {"text": text}
+    return [{"url": FLAG_NOTES_URL, "valueAnnotation": annotation}]
+
+
+@pytest.mark.parametrize(
+    ("first", "second"),
+    [
+        ({"status": "inactive"}, {"status": "active"}),
+        ({"status": "active"}, {"status": "inactive"}),
+        ({"status": "active"}, {}),
+        ({"extension": _note("a")}, {"extension": _note("b")}),
+        ({}, {"extension": _note("b")}),
+    ],
+)
+def test_indicators_that_disagree_are_refused(first, second):
+    with pytest.raises(ValueError):
+        fhir_bundle_to_internal(_searchset([_indicator(**first), _indicator(**second)]))
+
+
+def test_indicators_that_agree_convert():
+    entries = [_indicator(status="active"), _indicator(status="active", id="copy")]
+    assert fhir_bundle_to_internal(_searchset(entries))["flag"]["status"] == "active"
+
+
+# --- only a search result can say "not present" -------------------------------
+
+
+@pytest.mark.parametrize("bundle_type", [None, "history", "transaction-response", "transaction"])
+def test_bundle_that_is_not_a_search_result_never_reads_as_not_present(bundle_type):
+    with pytest.raises(ValueError):
+        fhir_bundle_to_internal({"resourceType": "Bundle", "type": bundle_type, "entry": []})
+
+
+@pytest.mark.parametrize(
+    "arguments", [{"requested_code": "NRAF"}, {"requested_nhs_number": "9449306753"}]
+)
+@pytest.mark.parametrize("bundle_type", [None, "collection", "transaction"])
+def test_reply_to_a_search_must_be_a_searchset(bundle, bundle_type, arguments):
+    bundle["type"] = bundle_type
+    with pytest.raises(ValueError):
+        fhir_bundle_to_internal(bundle, **arguments)
+
+
+def _outcome(*severities):
+    issues = [{"severity": s, "code": "timeout"} for s in severities]
+    outcome = {"resourceType": "OperationOutcome", "issue": issues}
+    return {"search": {"mode": "outcome"}, "resource": outcome}
+
+
+@pytest.mark.parametrize("severities", [["error"], ["fatal"], ["information", "error"], []])
+@pytest.mark.parametrize("entries", [[], [_indicator()]])
+def test_search_that_reports_an_error_is_refused(entries, severities):
+    with pytest.raises(ValueError):
+        fhir_bundle_to_internal(_searchset([*entries, _outcome(*severities)]))
+
+
+def test_search_that_reports_only_information_converts():
+    bundle = _searchset([_indicator(), _outcome("information", "warning")])
+    assert fhir_bundle_to_internal(bundle)["flag"]["present"] is True

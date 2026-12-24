@@ -164,6 +164,10 @@ def test_access_log_filter_redacts_nhs_number_in_tuple_args():
         "944930675a",
         "944/930/6753",
         "NHS9449306753",
+        "944_930_6753",
+        "944.930.6753",
+        "944%09930%096753",
+        "944%2F930%2E6753",
     ],
 )
 def test_access_log_redacts_a_number_however_the_caller_typed_it(sent):
@@ -179,7 +183,22 @@ def test_access_log_redacts_a_number_however_the_caller_typed_it(sent):
     assert record.getMessage() == expected
 
 
-@pytest.mark.parametrize("number", ["944 930 6753", "944-930-6753", "944+930+6753"])
+@pytest.mark.parametrize(
+    "number",
+    [
+        "944 930 6753",
+        "944-930-6753",
+        "944+930+6753",
+        "944_930_6753",
+        "944.930.6753",
+        "944/930/6753",
+        "944%09930%096753",
+        "944\t930\t6753",
+        "944%2F930%2F6753",
+        "944%E2%80%93930%E2%80%936753",
+        "%39%34%34%39%33%30%36%37%35%33",
+    ],
+)
 def test_access_log_redacts_a_spaced_number_outside_the_path(number):
     import logging
 
@@ -241,9 +260,14 @@ def _nraf_bundle_with(**indicator_fields) -> dict:
         ["x"],
         "text",
         {"resourceType": "Patient"},
-        {"resourceType": "Bundle", "entry": [None]},
-        {"resourceType": "Bundle", "link": [None]},
-        {"resourceType": "Bundle", "link": [{"relation": "self", "url": "http://[x"}]},
+        {"resourceType": "Bundle"},
+        {"resourceType": "Bundle", "type": "searchset", "entry": [None]},
+        {"resourceType": "Bundle", "type": "searchset", "link": [None]},
+        {
+            "resourceType": "Bundle",
+            "type": "searchset",
+            "link": [{"relation": "self", "url": "http://[x"}],
+        },
         _nraf_bundle_with(id=123),
         _nraf_bundle_with(id="\ud800"),
     ],
@@ -264,4 +288,84 @@ def test_passes_requested_code_to_converter(monkeypatch):
     monkeypatch.setattr(api._client, "get_patient_flags", lambda *a, **k: bundle)
     monkeypatch.setattr(api, "fhir_bundle_to_internal", convert)
     client.get("/patient-flag/9449306753")
-    assert convert.call_args.kwargs == {"requested_code": "NRAF"}
+    assert convert.call_args.kwargs == {
+        "requested_code": "NRAF",
+        "requested_nhs_number": "9449306753",
+    }
+
+
+def test_access_log_keeps_the_client_address():
+    import logging
+
+    args = ("192.168.100.200:50000", "GET", "/healthz", "1.1", 200)
+    record = logging.LogRecord(
+        "uvicorn.access", logging.INFO, "", 0, '%s - "%s %s HTTP/%s" %d', args, None
+    )
+    api.NhsNumberRedactingFilter().filter(record)
+    assert record.getMessage() == '192.168.100.200:50000 - "GET /healthz HTTP/1.1" 200'
+
+
+def _empty_reply_about(nhs_number: str) -> dict:
+    url = f"https://x.test/PatientFlag?code=NRAF&patient={nhs_number}"
+    link = [{"relation": "self", "url": url}]
+    return {
+        "resourceType": "Bundle",
+        "type": "searchset",
+        "total": 0,
+        "link": link,
+        "entry": [],
+    }
+
+
+@pytest.mark.parametrize(
+    "bundle",
+    [json.loads(FIXTURE.read_text(encoding="utf-8")), _empty_reply_about("9449306753")],
+    ids=["full record", "no flag"],
+)
+def test_reply_about_another_patient_mapped_to_502(monkeypatch, caplog, bundle):
+    monkeypatch.setattr(api._client, "get_patient_flags", lambda *a, **k: bundle)
+
+    resp = client.get("/patient-flag/9694201438")
+
+    assert resp.status_code == 502
+    assert resp.json()["detail"] == "upstream patient-flags request failed"
+    assert "another patient" in caplog.text
+    assert "9449306753" not in caplog.text
+
+
+class _Upstream:
+    """A session that gives one canned response."""
+
+    def __init__(self, status: int, body: bytes, headers: dict | None = None) -> None:
+        self.response = requests.Response()
+        self.response.status_code = status
+        self.response._content = body
+        self.response.headers.update(headers or {})
+
+    def get(self, *args, **kwargs) -> requests.Response:
+        return self.response
+
+
+@pytest.mark.parametrize(
+    ("status", "body", "headers"),
+    [
+        (200, b"<html>Service unavailable for 9449306753</html>", None),
+        (200, b"", None),
+        (200, b"\xff\xfe\xff", None),
+        (302, b"", {"Location": "https://other.test/PatientFlag?patient=9449306753"}),
+        (302, FIXTURE.read_bytes(), {"Location": "https://other.test/"}),
+    ],
+)
+def test_reply_that_is_no_json_result_mapped_to_502(monkeypatch, caplog, status, body, headers):
+    monkeypatch.setattr(api._client, "session", _Upstream(status, body, headers))
+
+    resp = client.get("/patient-flag/9449306753")
+
+    assert resp.status_code == 502
+    assert resp.json()["detail"] == "upstream patient-flags request failed"
+    assert "9449306753" not in caplog.text
+
+
+def test_environment_label_needs_the_exact_host():
+    for host in ("sandbox.api.service.nhs.uk.x.test", "sandbox.api.service.nhs.uk@x.test"):
+        assert api._environment_label(f"https://{host}/patient-flags-api/FHIR/R4") == "other"

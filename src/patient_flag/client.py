@@ -10,16 +10,11 @@ rather than a rewrite.
 from __future__ import annotations
 
 import uuid
-from urllib.parse import urlsplit
 
 import requests
 
-from .config import SANDBOX_BASE_URL, UserContext
+from .config import SANDBOX_BASE_URL, UserContext, same_origin
 from .models import FHIRResource
-
-# Scheme + host of the sandbox, derived from the configured URL so the
-# placeholder-identity guard tracks the configured sandbox rather than a literal.
-_SANDBOX_ORIGIN = f"{urlsplit(SANDBOX_BASE_URL).scheme}://{urlsplit(SANDBOX_BASE_URL).netloc}"
 
 
 class PatientFlagsClient:
@@ -35,7 +30,7 @@ class PatientFlagsClient:
         # INT/Production calls must carry a real CIS2-derived UserContext (one with
         # is_placeholder=False). This guards the default context too.
         context = user_context or UserContext()
-        if context.is_placeholder and not self.base_url.startswith(_SANDBOX_ORIGIN):
+        if context.is_placeholder and not same_origin(self.base_url, SANDBOX_BASE_URL):
             raise ValueError(
                 "A real UserContext (CIS2-derived, is_placeholder=False) is required for "
                 "non-sandbox environments; refusing to send placeholder identity headers."
@@ -64,6 +59,9 @@ class PatientFlagsClient:
             Adjustment). Omit to return flag indicators only.
         :returns: the parsed FHIR ``Bundle`` on success, or an
             ``OperationOutcome`` resource on an API-level error.
+        :raises requests.HTTPError: for an error status, and for any redirect. A
+            redirect would send the NHS number and the identity headers to the
+            address that it names.
         """
         params = {"patient": nhs_number}
         if code:
@@ -73,6 +71,9 @@ class PatientFlagsClient:
             params=params,
             headers=self._headers(),
             timeout=self.timeout,
+            allow_redirects=False,
         )
+        if 300 <= response.status_code < 400:
+            raise requests.HTTPError("the service answered with a redirect", response=response)
         response.raise_for_status()
         return response.json()
