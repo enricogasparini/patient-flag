@@ -110,7 +110,7 @@ ra-flag 9449306753 --raw
 |----------|--------|
 | `nhs_number` | The NHS number to look up in the sandbox. The CLI does not validate it, but refuses a Bundle about anyone else |
 | `--from-file PATH` | Converts a saved Bundle and makes no network call. If you also give an NHS number, the Bundle must be a search result about that patient. On its own, it also reads a Bundle that the write converter built, such as `examples/internal_to_fhir/output.fhir.json` |
-| `--code CODE` | The category to request, or that the search behind a saved file requested. Only `NRAF`, the default, is valid. Any other value stops the CLI with exit code 2 before it makes a call |
+| `--code CODE` | The category to request, or that the search behind a saved file requested. Only `NRAF` is valid, and a lookup uses it by default. With `--from-file` there is no default, and the converter goes by the `self` link. Any other value stops the CLI with exit code 2 before it makes a call |
 | `--raw` | Prints the raw Bundle before the converted JSON |
 
 You must supply either an NHS number or `--from-file`. The CLI prints a one-line error to stderr and exits with code 1 when:
@@ -222,6 +222,7 @@ transaction_bundle = internal_to_fhir_bundle({
 | `ValueError: every adjustment must have a 'categoryCode'` | An adjustment has no category | Add the `RA-AdjustmentCategory` code |
 | `ValueError: the record says that the flag is not 'present'` | The record has `flag.present: false`, but the write converter always builds an NRAF Flag | Do not write the record. To create a flag, leave `present` out |
 | `ValueError: every adjustment, impairment and condition must have a 'code'` | A part of the record has no `code.code` | Add the code |
+| `ValueError: a code system must be exactly ...` | A condition or impairment has a code system that only resembles `RA-ConditionCode` | Use the address in the message for an impairment, or the right system for a condition |
 | HTTP 400 with `contained - error: Field required` when you post a Bundle | The record has no provenance (seen in the sandbox on 23 December 2026) | Add `recordedBy` and `organisation` |
 
 ## Testing and coverage
@@ -244,7 +245,7 @@ The default suite is **fully offline and safe for CI**. It mocks the sandbox cal
 | `test_api.py` | HTTP service: happy path, validation, error mapping and log redaction |
 | `test_cli.py` | CLI entry point, in file and live modes |
 | `test_nhs.py` | NHS number check digit |
-| `test_sandbox_live.py` | Live NHS sandbox: the read chain works, and the API accepts the create payload (HTTP 201) but rejects a Bundle without an `id` |
+| `test_sandbox_live.py` | Live NHS sandbox: the read chain works, and the API accepts the create payload (HTTP 201) but rejects a Bundle without an `id`. A patient without a flag reads as "not present" |
 
 The live tests make real network calls to the open NHS sandbox. They carry the `sandbox` marker, so the default `pytest` run **deselects them**:
 

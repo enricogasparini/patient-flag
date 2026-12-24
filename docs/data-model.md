@@ -51,7 +51,7 @@ The converter identifies each part by resource type, code system and category, a
 | Indicator Flag | `Flag` | `code.coding[]` has a `PatientFlagCategory` coding with `code = NRAF` | `_is_indicator` |
 | Adjustment Flag | `Flag` | `category[]` has an `RA-AdjustmentCategory` coding | `_category_code(resource, ADJUSTMENT_CATEGORY_SYSTEM)` |
 | Impairment Condition | `Condition` | `code.coding[]` has an `RA-ConditionCode` coding | `_first_coding(resource.code, CONDITION_CODE_SYSTEM)` |
-| Underlying Condition | `Condition` | No `RA-ConditionCode` coding | None. It is what remains |
+| Underlying Condition | `Condition` | No coding that is, or resembles, `RA-ConditionCode` | None. It is what remains |
 
 The indicator and the adjustment both have `NRAF` in their **`category`**. Only the indicator also has `NRAF` in its **`code`**, and only an adjustment has an `RA-AdjustmentCategory` coding.
 
@@ -236,8 +236,8 @@ For a complete read output, see [`output.internal.json`](../examples/fhir_to_int
 | `Flag` | Has an `RA-AdjustmentCategory` category with a code | Added to `adjustments` |
 | `Flag` | Has no such category | `ValueError` |
 | `Condition` | Has an `RA-ConditionCode` code, even with a SNOMED code too | Added to `impairments` |
-| `Condition` | Has a SNOMED code, and no code system that resembles `RA-ConditionCode` | Added to `conditions` |
-| `Condition` | Has neither, or a code system that resembles `RA-ConditionCode` | `ValueError` |
+| `Condition` | Has a code from SNOMED, another system or no named system | Added to `conditions`. The API does not check the codes of underlying conditions |
+| `Condition` | Has a code system that resembles `RA-ConditionCode` but is not the same, such as one in capitals | `ValueError` |
 | Any of these | Has no `code` or no patient | `ValueError` |
 | `OperationOutcome` | Has an issue more serious than `warning`, or no issue | `ValueError` |
 | Any other type | Has the `NRAF` category | `ValueError` |
@@ -279,10 +279,11 @@ A Bundle that the converter cannot read raises `ValueError`, and never reads as 
 - an entry that is empty, or has no usable `resourceType`
 - a `Flag` that is not an adjustment and does not belong to another flag, because it could be a damaged part
 - an adjustment, impairment or condition without a `code`
-- a `Condition` that could be either an impairment or an underlying condition
+- a `Condition` whose code system resembles `RA-ConditionCode` but is not the same, because it could be an impairment
 - an NRAF resource that does not name its patient
 - a patient reference that is not a bare NHS number, `Patient/<number>` or the full address of a patient
 - two NRAF indicators, because the service holds one flag of each type for a patient
+- two adjustments, two impairments or two conditions with the same id and different content, because one of them may be out of date
 - a search in which the server reports an error
 - parts of an NRAF flag without an indicator, because the patient then has reasonable-adjustment data
 
@@ -329,7 +330,7 @@ These rules apply to the whole Bundle:
 - **An adjustment without a `categoryCode` raises `ValueError`.**
 - **An `nhsNumber` that is missing or not valid raises `ValueError`.** It must be 10 digits as text, with a correct check digit and no spaces. The patient reference is `https://api.service.nhs.uk/personal-demographics/FHIR/R4/Patient/<nhsNumber>` (`PDS_PATIENT_BASE`).
 - **The Bundle always has an `id`**, because the API rejects one without it. Pass `bundle_id` for a fixed value, or the converter generates a UUID.
-- **The `code.system` that the caller supplies** is the only difference between an impairment (`RA-ConditionCode`) and an underlying condition (SNOMED). The converter does not check that an item is in the right list.
+- **The `code.system` that the caller supplies** is the only difference between an impairment (`RA-ConditionCode`) and an underlying condition (SNOMED). The converter does not check that an item is in the right list. A system that resembles `RA-ConditionCode` but is not the same raises `ValueError`, because the read converter would refuse it.
 - **Each part uses its own `provenance`** if it has one, then the record-level default, then none.
 - **Notes without `text`** do not appear in the Bundle.
 
