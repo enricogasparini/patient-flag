@@ -48,7 +48,7 @@ The converter identifies each part by resource type, code system and category, a
 
 | Part | Resource type | Distinguishing signal | Read helper |
 |---|---|---|---|
-| Indicator Flag | `Flag` | `code.coding[]` has a `PatientFlagCategory` coding with `code = NRAF`. The converter prefers a Flag that has `flag-detail` extensions | `_find_indicator_flag` |
+| Indicator Flag | `Flag` | `code.coding[]` has a `PatientFlagCategory` coding with `code = NRAF`. If several agree, the converter prefers one that has `flag-detail` extensions | `_is_indicator`, `_choose_indicator` |
 | Adjustment Flag | `Flag` | `category[]` has an `RA-AdjustmentCategory` coding | `_category_code(resource, ADJUSTMENT_CATEGORY_SYSTEM)` |
 | Impairment Condition | `Condition` | `code.coding[]` has an `RA-ConditionCode` coding | `_first_coding(resource.code, CONDITION_CODE_SYSTEM)` |
 | Underlying Condition | `Condition` | No `RA-ConditionCode` coding | None. It is what remains |
@@ -99,7 +99,7 @@ Free text attaches **differently for each resource type**, and the converter fol
 
 The indicator Flag also has one **`flag-detail`** extension (`http://hl7.org/fhir/StructureDefinition/flag-detail`) for each part. Its `valueReference` has a `reference` that points at the part, and a `type` of `Adjustment`, `Condition` or `Impairment`.
 
-- **On read**, `_flag_detail_refs` parses the references in the forms `urn:uuid:<id>`, `ResourceType/<id>` and bare `<id>`. The converter uses them only to **identify** the indicator, and still classifies the parts by structure.
+- **On read**, `_flag_detail_refs` parses the references in the forms `urn:uuid:<id>`, `ResourceType/<id>` and bare `<id>`. The converter uses them to check that [no part is missing](#malformed-bundles), and still classifies the parts by structure.
 - **On write**, the converter does not emit `flag-detail`. The server associates the resources within the transaction, which matches the OAS create example.
 
 ```json
@@ -167,7 +167,7 @@ The internal JSON is the contract with the systems that consume reasonable-adjus
 
 | Field | Type | Read | Write | Notes |
 |---|---|---|---|---|
-| `nhsNumber` | `str \| null` | From a resource's subject reference. `null` when no NRAF resource has one | **Required** | The bare NHS number, taken from the PDS (Personal Demographics Service) patient reference |
+| `nhsNumber` | `str \| null` | From the indicator's subject reference. `null` when there is no NRAF indicator | **Required** | The bare NHS number, taken from the PDS (Personal Demographics Service) patient reference |
 | `flag` | `FlagSummary` | Always present | Optional | The indicator summary |
 | `adjustments` | `Adjustment[]` | Always present, possibly empty | Optional | Adjustments |
 | `impairments` | `SupportingResource[]` | Always present, possibly empty | Optional | Impairments |
@@ -176,7 +176,7 @@ The internal JSON is the contract with the systems that consume reasonable-adjus
 
 ### `FlagSummary`
 
-On write, the converter uses only `status`, `notes` and `provenance` from this object.
+On write, the converter uses `status`, `notes` and `provenance` from this object, and refuses a record with `present: false`.
 
 | Field | Type | Meaning |
 |---|---|---|
@@ -224,52 +224,64 @@ For a complete read output, see [`output.internal.json`](../examples/fhir_to_int
 
 `fhir_bundle_to_internal` classifies each Bundle entry by **resource type and code system**, in this order:
 
-1. **Validate the input.** Anything other than a `Bundle` raises `ValueError`. A `requested_code` other than `NRAF` always raises `UnsupportedFlagTypeError`.
-2. **Find the indicator** with `_find_indicator_flag`, and take the NHS number from its `subject` reference. With no indicator, a Bundle [about another flag type](#why-the-converter-skips-fgm-and-cp-is-resources) raises `UnsupportedFlagTypeError`, which is a kind of `ValueError`.
-3. **Skip** the indicator itself, and any entry that belongs to another flag (see below).
-4. **Fill a missing NHS number** from the first remaining resource that has a `subject`.
+1. **Validate the input.** Anything other than a complete `Bundle` raises `ValueError`. A `requested_code` other than `NRAF` always raises `UnsupportedFlagTypeError`.
+2. **Find the indicator** with `_is_indicator`, and take the NHS number from its `subject` reference. A Bundle [about another flag type](#why-the-converter-skips-fgm-and-cp-is-resources) raises `UnsupportedFlagTypeError`, which is a kind of `ValueError`.
+3. **Check the patient.** If the `self` link, a resource or `requested_nhs_number` names a different patient, raise `PatientMismatchError`, which is also a kind of `ValueError`.
+4. **Skip** the indicator itself, and any entry that belongs to another flag (see below).
 5. **Classify each remaining entry** with the table below. If the lists then hold anything but there is no NRAF indicator, raise `ValueError`.
 6. **Build the flag summary.** With no NRAF indicator, `present` is `false`, `notes` is empty and the other fields are `null`.
 
 | Resource | Condition | Result |
 |---|---|---|
-| `Flag` | Has an `RA-AdjustmentCategory` category | Added to `adjustments` |
-| `Flag` | Has no such category | Ignored |
+| `Flag` | Has an `RA-AdjustmentCategory` category with a code | Added to `adjustments` |
+| `Flag` | Has no such category | `ValueError` |
 | `Condition` | Has an `RA-ConditionCode` code, even with a SNOMED code too | Added to `impairments` |
-| `Condition` | Has no such code | Added to `conditions`, with a `null` code if it has none |
-| Any other type | None | Ignored |
+| `Condition` | Has no such code | Added to `conditions` |
+| Any of these | Has no `code` or no patient | `ValueError` |
+| `OperationOutcome` | Has an issue more serious than `warning`, or no issue | `ValueError` |
+| Any other type | Has the `NRAF` category | `ValueError` |
+| Any other type | Has no `NRAF` category | Ignored |
 
 The converter tolerates missing optional elements, but raises `ValueError` for a [malformed Bundle](#malformed-bundles). It keeps only the fields in the internal schema, so it drops `clinicalStatus` on a `Condition`. A condition that is no longer active looks the same as an active one.
 
 ### Why the converter skips FGM and CP-IS resources
 
-**An unfiltered read shows only whether the RA Flag exists.** The API returns indicators without their parts, so `flag.present` can be `true` while the adjustments, impairments and conditions are all empty. That does not mean that none are on record. Request `code=NRAF` to get them.
+**An unfiltered read shows only whether the RA Flag exists.** The API returns indicators without their parts, so `flag.present` can be `true` while the adjustments, impairments and conditions are all empty. That does not mean that none are on record. Request `code=NRAF` to get them. Leave out `requested_code` when you convert an unfiltered read, because `NRAF` tells the converter to expect every part.
 
 An unfiltered `GET /PatientFlag` (without `code`) can return several flag types in one Bundle, such as NRAF alongside Female Genital Mutilation (FGM) or Child Protection - Information Sharing (CP-IS). This converter maps **only** reasonable-adjustment data.
 
-`_belongs_to_other_flag` returns `true` when the `PatientFlagCategory` coding on a resource is **anything other than `NRAF`**. It looks in `category` first, and then in `code`. An FGM or CP-IS resource can never appear as a reasonable adjustment, and neither can a category that NHS England adds later.
+`_belongs_to_other_flag` returns `true` when the `PatientFlagCategory` coding on a resource is **anything other than `NRAF`**. It looks in `code` first, and then in `category`. An FGM or CP-IS resource can never appear as a reasonable adjustment, and neither can a category that NHS England adds later.
 
 | Bundle | Result |
 |---|---|
 | NRAF and other flags | The NRAF indicator, plus any adjustments, impairments and conditions in the Bundle that belong to it. The converter drops everything else |
 | No NRAF indicator, from an unfiltered search or one with `code=NRAF` | `flag.present` is `false`, `nhsNumber` is normally `null` and the lists are empty. This tells downstream systems that no reasonable adjustment is on record. It is not an error |
 | NRAF parts but no NRAF indicator | `ValueError`. The Bundle is **inconsistent**: the patient has reasonable-adjustment data, so "not present" would be wrong |
-| No NRAF indicator, from a search with another `code`, such as `FGM` | `UnsupportedFlagTypeError`, even when the Bundle is empty. The search did not ask about NRAF, so "not present" could be wrong |
+| Any Bundle from a search with another `code`, such as `FGM` | `UnsupportedFlagTypeError`, even when the Bundle is empty. The search did not ask about NRAF, so "not present" could be wrong |
 | No NRAF indicator or `self` link | `UnsupportedFlagTypeError` if the Bundle has resources for another flag, because nothing shows what the search covered. Otherwise `flag.present` is `false`, so check where the Bundle came from |
 
-`_covers_nraf` makes this decision. It reads the `code` parameter from the URL in the Bundle's `self` link, which records the search.
+`_convert_bundle` makes this decision. It reads the `code` parameter from the URL in the Bundle's `self` link, which records the search.
 
 The Bundle alone cannot always show what the search covered. Pass the code that you requested as `fhir_bundle_to_internal(bundle, requested_code=...)`, as the HTTP service and the CLI do. A caller who leaves it out can still get `flag.present: false` from an `FGM` or `CP-IS` search, if the link omits the code or the Bundle is empty and has no link. The CLI cannot know which code a saved file came from, so `--from-file` has the same limit.
 
 ### Malformed Bundles
 
-A Bundle that the converter cannot read raises `ValueError`, and never reads as "not present". The error message leaves out the content of the Bundle. A structure of the wrong type counts as malformed, such as text where a list belongs. The HTTP service also rejects a wrong type in the converted record. With no NRAF indicator, these count too:
+A Bundle that the converter cannot read raises `ValueError`, and never reads as "not present". The error message leaves out the content of the Bundle. A structure of the wrong type counts as malformed, such as text where a list belongs. The HTTP service also rejects a wrong type in the converted record. These count too, whether or not there is an NRAF indicator:
+
+- a Bundle that is not a `searchset`. The one exception is a `transaction` with an indicator, as the write converter builds, when you pass neither `requested_code` nor `requested_nhs_number`
 
 - a `self` link that is not a `PatientFlag` search with a `patient` parameter
-- a `total` larger than the number of entries, or a `next` link, because the missing part could hold the flag
+- a `total` larger than the number of entries, or a `next` link, because part of the result is missing
+- a part that the indicator's `flag-detail` names but the Bundle leaves out, except in an unfiltered read
 - an entry that is empty, or has no usable `resourceType`
-- a `Flag` that is not an adjustment and does not belong to another flag, because it could be a damaged indicator
-- an adjustment, impairment or condition that does not belong to another flag, because the patient then has reasonable-adjustment data
+- a `Flag` that is not an adjustment and does not belong to another flag, because it could be a damaged part
+- an adjustment, impairment or condition without a `code`
+- an NRAF resource that does not name its patient
+- two NRAF indicators with a different `status` or different notes
+- a search in which the server reports an error
+- parts of an NRAF flag without an indicator, because the patient then has reasonable-adjustment data
+
+The converter compares NHS numbers as text. Give `requested_nhs_number` as the 10 digits that you sent, without spaces.
 
 ## Write: the create-payload shape
 
@@ -301,6 +313,8 @@ A Bundle that the converter cannot read raises `ValueError`, and never reads as 
 
 These rules apply to the whole Bundle:
 
+- **A record with `flag.present: false` raises `ValueError`**, because the Bundle would create an active flag for that patient.
+- **A part without a `code` raises `ValueError`.** FHIR does not allow an empty list of codings.
 - **A missing `nhsNumber` raises `ValueError`.** The converter does not check the number itself. The patient reference is `https://api.service.nhs.uk/personal-demographics/FHIR/R4/Patient/<nhsNumber>` (`PDS_PATIENT_BASE`).
 - **The Bundle always has an `id`**, because the API rejects one without it. Pass `bundle_id` for a fixed value, or the converter generates a UUID.
 - **The `code.system` that the caller supplies** is the only difference between an impairment (`RA-ConditionCode`) and an underlying condition (SNOMED). The converter does not check that an item is in the right list.
@@ -352,11 +366,11 @@ The converters are inverses for the **clinical content** listed here, with the l
 
 ### Limits
 
-These losses affect **clinical content**, and neither converter reports them:
+These limits affect **clinical content**. Only the first one raises an error:
 
 | Item | Why |
 |---|---|
-| An adjustment without a `categoryCode` | The write converter emits it, but the read converter ignores a `Flag` that has no `RA-AdjustmentCategory` |
+| An adjustment without a `categoryCode` | The write converter emits it, but the read converter refuses a `Flag` that has no `RA-AdjustmentCategory` |
 | `clinicalStatus` on a `Condition` | The read converter drops it, and the write converter always writes `active`. A resolved condition that you read and write back becomes active |
 | Extra codings on a resource | The read converter keeps one coding, from the preferred system if there is one |
 

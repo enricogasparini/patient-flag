@@ -108,17 +108,18 @@ ra-flag 9449306753 --raw
 
 | Argument | Effect |
 |----------|--------|
-| `nhs_number` | The NHS number to look up in the sandbox. The CLI does not validate it |
-| `--from-file PATH` | Converts a saved Bundle and makes no network call. It takes priority over an NHS number |
+| `nhs_number` | The NHS number to look up in the sandbox. The CLI does not validate it, but refuses a Bundle about anyone else |
+| `--from-file PATH` | Converts a saved Bundle and makes no network call. If you also give an NHS number, the Bundle must be about that patient |
 | `--code CODE` | The category to request. Only `NRAF`, the default, is valid. Any other value stops the CLI with exit code 2 before it makes a call |
 | `--raw` | Prints the raw Bundle before the converted JSON |
 
 You must supply either an NHS number or `--from-file`. The CLI prints a one-line error to stderr and exits with code 1 when:
 
-- the service returns a 4xx or 5xx status
+- the service returns a 3xx, 4xx or 5xx status
 - the call times out or fails
 - the response or saved file is a FHIR `OperationOutcome` (an error)
-- the CLI cannot read the response or saved file, or it is a Bundle about another flag type
+- the CLI cannot read the response or saved file, or part of the result is missing
+- the Bundle is about another patient or another flag type
 
 The error never includes the NHS number, the URL or the response body, even with `--raw`.
 
@@ -146,7 +147,7 @@ curl http://127.0.0.1:8000/patient-flag/9449306753
 | Status | Cause |
 |--------|-------|
 | `422` | The NHS number is not 10 digits, its check digit is wrong, or `code` is not `NRAF`. The service makes no upstream call |
-| `502` | The upstream service returned an `OperationOutcome`, a non-2xx status, a malformed body or a Bundle about another flag type |
+| `502` | The upstream service returned an `OperationOutcome`, a non-2xx status, or a body that is not JSON. It also covers an incomplete or malformed Bundle, and one about another patient or flag type |
 | `504` | The upstream service timed out, or the network failed |
 
 The service has no authentication of its own, so keep it on the local machine. [Security policy](SECURITY.md#handling-of-patient-data) explains how it keeps patient data out of errors and access logs.
@@ -165,7 +166,9 @@ from patient_flag import (
 # Read: sandbox call -> FHIR Bundle -> internal JSON
 client = PatientFlagsClient()
 bundle = client.get_patient_flags("9449306753", code="NRAF")
-internal = fhir_bundle_to_internal(bundle, requested_code="NRAF")
+internal = fhir_bundle_to_internal(
+    bundle, requested_code="NRAF", requested_nhs_number="9449306753"
+)
 
 # Write: internal record -> FHIR transaction Bundle (build only;
 # submission is out of scope for the stateless sandbox)
@@ -192,8 +195,9 @@ transaction_bundle = internal_to_fhir_bundle({
 
 - **The converter reads `NRAF` only.** The CLI and the HTTP service refuse `FGM` and `CP-IS`, and the read converter raises `UnsupportedFlagTypeError` for a [Bundle about another flag type](docs/data-model.md#why-the-converter-skips-fgm-and-cp-is-resources). `flag.present: false` says nothing about those flags.
 - **Tell the read converter which code you requested.** Pass `requested_code` to `fhir_bundle_to_internal()`, and it refuses any code except `NRAF`. Without it, the converter relies on the Bundle's `self` link. An `FGM` or `CP-IS` search can then read as `flag.present: false` if the link leaves out the code, or if the Bundle is empty and has no link. The same limit applies to `--from-file`.
+- **Tell the read converter whose record you requested.** Pass `requested_nhs_number`, and it raises `PatientMismatchError` if any of the Bundle is about another patient. Without it, the converter can only check that the Bundle names one patient throughout.
 - **An unfiltered read shows only whether the flag exists.** Without `code`, the service returns no supporting resources, so the adjustments, impairments and conditions are empty even when the patient has them. Request `code=NRAF` for the detail. The Python client leaves `code` out unless you pass it.
-- **Some clinical content is lost without an error.** The read converter drops `clinicalStatus`, so a condition that is no longer active looks active, and the write converter always writes `active`. The read converter also ignores an adjustment that has no category.
+- **Some clinical content is lost without an error.** The read converter drops `clinicalStatus`, so a condition that is no longer active looks active, and the write converter always writes `active`.
 - **The sandbox rejects a create without provenance.** `internal_to_fhir_bundle()` builds the Bundle anyway, and the sandbox returns HTTP 400 (seen in the sandbox on 23 December 2026). Supply `recordedBy` and `organisation`, either for the whole record or for each part and the flag.
 - **Nothing here sends a write.** The package builds the Bundle, and only the live tests post one, to the sandbox.
 - **The package has no authentication.** The client marks where a token would go but does not add one, and INT and Production need one.
@@ -208,9 +212,13 @@ transaction_bundle = internal_to_fhir_bundle({
 | `UnsupportedFlagTypeError`, or `the Bundle is about another flag type` | The Bundle came from a search for `FGM` or `CP-IS`, so it cannot show whether the patient has an RA Flag | Fetch the Bundle again with `code=NRAF` |
 | `flag.present` is `false` | The patient has no RA Flag in the response | In the sandbox, use a [test number that returns one](docs/api-reference.md#sandbox-test-patients) |
 | `ValueError: A real UserContext ... is required` | `base_url` points outside the sandbox with placeholder identity headers | Pass a `UserContext` built from the real session, with `is_placeholder=False` |
-| `ValueError: The FHIR Bundle is malformed`, or `the input is not a readable FHIR Bundle` | The converter cannot read part of the Bundle, so it cannot confirm whether the patient has an RA Flag | Fetch the Bundle again. Do not treat it as "not present" |
+| `ValueError: The FHIR Bundle is malformed`, or `the input is not a readable FHIR Bundle` | The converter cannot read part of the Bundle, or [part of the result is missing](docs/data-model.md#malformed-bundles). The record would look complete when it is not | Fetch the Bundle again with `code=NRAF`. Do not treat it as "not present" |
+| `PatientMismatchError`, or `the Bundle is about another patient` | The Bundle names a patient other than the one you requested, or more than one | Check the NHS number and fetch the Bundle again. Do not use the record |
+| `the service returned HTTP status 302`, or another 3xx status | The address in `base_url` redirects. The client does not follow, because that would send the NHS number elsewhere | Correct `base_url` |
 | `ValueError: Expected a FHIR Bundle resource` | The input to the read converter is another resource, often an `OperationOutcome` | Check `resourceType` before converting |
 | `ValueError: internal input must include 'nhsNumber'` | The record has no NHS number | Add `nhsNumber` |
+| `ValueError: the record says that the flag is not 'present'` | The record has `flag.present: false`, but the write converter always builds an NRAF Flag | Do not write the record. To create a flag, leave `present` out |
+| `ValueError: every adjustment, impairment and condition must have a 'code'` | A part of the record has no `code.code` | Add the code |
 | HTTP 400 with `contained - error: Field required` when you post a Bundle | The record has no provenance (seen in the sandbox on 23 December 2026) | Add `recordedBy` and `organisation` |
 
 ## Testing and coverage
@@ -221,7 +229,7 @@ mypy                # static type checking (src/patient_flag)
 pytest              # tests + coverage
 ```
 
-The default suite is **fully offline and safe for CI**. It mocks the sandbox calls, and its fixtures are a captured sandbox response and the official example from the OpenAPI specification (OAS). `pytest` fails if coverage drops below **80%** (`--cov-fail-under=80`), and the offline suite covers about **98%**.
+The default suite is **fully offline and safe for CI**. It mocks the sandbox calls, and its fixtures are a captured sandbox response and the official example from the OpenAPI specification (OAS). `pytest` fails if coverage drops below **80%** (`--cov-fail-under=80`), and the offline suite covers about **99%**.
 
 | Suite | Covers |
 |-------|--------|
@@ -229,7 +237,7 @@ The default suite is **fully offline and safe for CI**. It mocks the sandbox cal
 | `test_oas_example.py` | FHIR to internal, against the official OAS example |
 | `test_internal_to_fhir.py` | Shape of the FHIR transaction Bundle |
 | `test_round_trip.py` | A record keeps its content after both conversions |
-| `test_client.py` | Request shape, NHS context headers and the placeholder identity guard |
+| `test_client.py` | Request shape, NHS context headers, the placeholder identity guard and redirects |
 | `test_api.py` | HTTP service: happy path, validation, error mapping and log redaction |
 | `test_cli.py` | CLI entry point, in file and live modes |
 | `test_nhs.py` | NHS number check digit |

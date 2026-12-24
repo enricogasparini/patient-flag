@@ -13,9 +13,11 @@ This repository is a proof of concept. It has **no** connection to any live NHS 
 
 - The project processes no real patient data. The NHS numbers in the repository are NHS England's published sandbox test values, plus the numbers that `tests/test_nhs.py` and `tests/test_api.py` use to test validation.
 - By design, the HTTP service never echoes upstream error detail to the caller, because that detail can contain patient-identifiable data. It logs only the status code or the type of exception. See [`api.py`](src/patient_flag/api.py).
-- The HTTP service redacts NHS numbers from its access logs. The filter hides whatever follows `/patient-flag/` in a request path, even a mistyped number. Elsewhere in a line, it hides any run of 10 or more digits, with or without spaces or hyphens between them.
+- The HTTP service redacts NHS numbers from its access logs. The filter hides whatever follows `/patient-flag/` in a request path, even a mistyped number. Elsewhere in a line, it hides any run of 10 or more digits, whatever punctuation, spaces or escaped characters separate them. IPv4 addresses stay readable.
 - When a call fails, the `ra-flag` command prints a [short error](README.md#cli-ra-flag) without the NHS number or the URL. It never prints the body of an error response.
-- The client refuses to send its placeholder identity headers to any address outside the sandbox.
+- The client refuses to send its placeholder identity headers to any address outside the sandbox. The scheme and the whole host name must match.
+- The client never follows a redirect, because that would send the NHS number and the identity headers to another address.
+- The HTTP service and the CLI refuse a reply about [another patient](docs/data-model.md#malformed-bundles).
 
 The HTTP service has no authentication and listens on `127.0.0.1` only. Add access control before you expose it to a network.
 

@@ -53,6 +53,7 @@ This repository proves:
 
 - the full read chain, end to end against the open-access sandbox
 - the create payload, which [round-trips](data-model.md#round-trip-guarantee-and-its-limits) through the read converter and matches the shape of the official OAS create example. The **sandbox accepts it with HTTP 201**
+- refusal of a reply that is incomplete, unreadable or about another patient, in offline tests
 - classification of NRAF parts by structure, which correctly skips Female Genital Mutilation (FGM) and Child Protection - Information Sharing (CP-IS) resources in an unfiltered response
 
 Production also requires these, which are out of scope here:
