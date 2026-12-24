@@ -15,7 +15,8 @@ def is_valid_nhs_number(value: str) -> bool:
     digit. (A valid structure does not imply the number is allocated to a real
     patient.)
     """
-    if not (value.isdigit() and len(value) == 10):
+    # isdigit() alone also accepts characters such as "²", which int() rejects.
+    if not (value.isascii() and value.isdigit() and len(value) == 10):
         return False
     digits = [int(c) for c in value]
     weighted = sum(d * w for d, w in zip(digits[:9], range(10, 1, -1), strict=False))

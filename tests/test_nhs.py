@@ -19,6 +19,8 @@ def test_valid_nhs_numbers(value):
         "94493067530",  # too long
         "944930675a",  # non-digit
         "",  # empty
+        "944930675²",  # a digit to isdigit(), but not to int()
+        "٩٤٤٩٣٠٦٧٥٣",  # a valid number in Arabic-Indic digits
     ],
 )
 def test_invalid_nhs_numbers(value):
