@@ -29,8 +29,9 @@ that is about another patient. It tolerates missing optional elements only.
 
 from __future__ import annotations
 
+import json
 import re
-from collections.abc import Collection
+from collections.abc import Collection, Iterable
 from urllib.parse import parse_qs, urlsplit
 
 from .codes import (
@@ -41,6 +42,7 @@ from .codes import (
     NRAF_CODE,
     PATIENT_FLAG_CATEGORY_SYSTEM,
     SNOMED_SYSTEMS,
+    both_schemes,
 )
 from .models import (
     Adjustment,
@@ -52,6 +54,21 @@ from .models import (
     Provenance,
     SupportingResource,
 )
+
+# Any other form of these addresses is not recognised, so its resource is refused.
+_CATEGORY_SYSTEMS = both_schemes(PATIENT_FLAG_CATEGORY_SYSTEM)
+_ADJUSTMENT_SYSTEMS = both_schemes(ADJUSTMENT_CATEGORY_SYSTEM)
+_IMPAIRMENT_SYSTEMS = both_schemes(CONDITION_CODE_SYSTEM)
+_FLAG_DETAIL_URLS = both_schemes(FLAG_DETAIL_URL)
+_FLAG_NOTES_URLS = both_schemes(FLAG_NOTES_URL)
+
+# A bare NHS number, "Patient/<number>" or the full address of a patient. A version can follow.
+_PATIENT_REFERENCE_RE = re.compile(
+    r"(?:(?:https?://(?:(?!Patient/)[^/?#\s]+/)+)?Patient/)?"
+    r"([0-9]{10})(?:/_history/[A-Za-z0-9.-]+)?/?"
+)
+
+_LOOSE_NUMBER_RE = re.compile(r"(?<![0-9A-Za-z])[0-9]{10}(?![0-9A-Za-z])")
 
 
 class UnsupportedFlagTypeError(ValueError):
@@ -74,6 +91,16 @@ def _strip_reference(reference: str) -> str:
         ref = ref[len("urn:uuid:") :]
     # ResourceType/id -> id (last path segment)
     return ref.rsplit("/", 1)[-1]
+
+
+def _patient_number(reference: str) -> str | None:
+    """Return the NHS number in a reference to a patient, or None for any other text.
+
+    The whole reference must have a known form, because a number at its end can
+    belong to something else. A query string is ignored.
+    """
+    match = _PATIENT_REFERENCE_RE.fullmatch(reference.split("?", 1)[0])
+    return match.group(1) if match else None
 
 
 def _first_coding(
@@ -128,10 +155,10 @@ def _extract_provenance(resource: FHIRResource) -> Provenance | None:
     return None
 
 
-def _category_code(resource: FHIRResource, system: str) -> FHIRResource | None:
-    """Find a category coding on a resource matching the given system."""
+def _category_code(resource: FHIRResource, systems: Collection[str]) -> FHIRResource | None:
+    """Find a category coding on a resource from the given systems."""
     for category in resource.get("category", []) or []:
-        coding = _first_coding(category, system)
+        coding = _first_coding(category, systems)
         if coding:
             return coding
     return None
@@ -143,7 +170,7 @@ def _flag_types(codeables: Collection[FHIRResource | None]) -> set[str]:
         coding["code"]
         for codeable in codeables
         for coding in (codeable or {}).get("coding") or []
-        if coding.get("system") == PATIENT_FLAG_CATEGORY_SYSTEM and coding.get("code")
+        if coding.get("system") in _CATEGORY_SYSTEMS and coding.get("code")
     }
 
 
@@ -169,7 +196,7 @@ def _flag_detail_refs(flag: FHIRResource) -> dict[str, str | None]:
     """
     refs: dict[str, str | None] = {}
     for ext in flag.get("extension", []) or []:
-        if ext.get("url") != FLAG_DETAIL_URL:
+        if ext.get("url") not in _FLAG_DETAIL_URLS:
             continue
         value_ref = ext.get("valueReference") or {}
         rid = _strip_reference(value_ref.get("reference", ""))
@@ -208,8 +235,9 @@ def _read_entries(bundle: FHIRResource) -> list[FHIRResource]:
         entries = []
     if not isinstance(entries, list):
         raise ValueError("Bundle entry is not a list")
-    if (bundle.get("total") or 0) > len(entries):
-        raise ValueError("Bundle has fewer entries than its total")
+    total = bundle.get("total")
+    if total is not None and (type(total) is not int or total < 0):
+        raise ValueError("Bundle total is not a count")
     if any(link.get("relation") == "next" for link in _links(bundle)):
         raise ValueError("Bundle is one page of a longer result")
     for entry in entries:
@@ -218,6 +246,14 @@ def _read_entries(bundle: FHIRResource) -> list[FHIRResource]:
             raise ValueError("Bundle has an unreadable resource")
         if resource_type == "OperationOutcome":
             _check_outcome(entry["resource"])
+    # A repeated entry, or a message from the server, cannot stand in for a missing part.
+    results = _without_repeats(
+        entry["resource"]
+        for entry in entries
+        if entry["resource"]["resourceType"] != "OperationOutcome"
+    )
+    if (total or 0) > len(results):
+        raise ValueError("Bundle has fewer entries than its total")
     return entries
 
 
@@ -243,18 +279,22 @@ def _check_patient(
     :raises PatientMismatchError: if anything is about someone else.
     :raises ValueError: if part of an NRAF flag does not say whom it is about.
     """
-    found = {requested} if requested is not None else set()
+    found: set[str | None] = {requested} if requested is not None else set()
     for link in self_links:
-        found |= {_strip_reference(value) for value in _query(link)["patient"]}
+        found |= {_patient_number(value) for value in _query(link)["patient"]}
     for resource in resources:
         reference = (resource.get("subject") or {}).get("reference") or ""
         if _is_part(resource) or _is_indicator(resource):
             if not reference:
                 raise ValueError("Part of the flag does not name its patient")
-            found.add(_strip_reference(reference))
-        elif number := re.search(r"\d{10}$", reference):
-            # Another flag, or a resource that the converter ignores.
-            found.add(number.group())
+            found.add(_patient_number(reference))
+        else:
+            # Another flag, or a resource that the converter ignores. Its reference can
+            # have another form, so every number of the right length in it counts.
+            number = _patient_number(reference)
+            found.update([number] if number else _LOOSE_NUMBER_RE.findall(reference))
+    if None in found:
+        raise ValueError("Bundle has a patient reference in an unknown form")
     if len(found) > 1:
         raise PatientMismatchError("The Bundle is about another patient")
 
@@ -270,25 +310,26 @@ def _is_part(resource: FHIRResource) -> bool:
     resource_type = resource["resourceType"]
     if resource_type == "Condition":
         return True
-    category = _category_code(resource, ADJUSTMENT_CATEGORY_SYSTEM)
+    category = _category_code(resource, _ADJUSTMENT_SYSTEMS)
     if resource_type == "Flag" and category and category.get("code"):
         return True
-    if resource_type == "Flag" or _category_code(resource, PATIENT_FLAG_CATEGORY_SYSTEM):
+    if resource_type == "Flag" or _category_code(resource, _CATEGORY_SYSTEMS):
         raise ValueError("Bundle has a resource that cannot be classified")
     return False
 
 
-def _choose_indicator(indicators: list[FHIRResource]) -> FHIRResource | None:
-    """Return the NRAF indicator, preferring one with flag-detail refs.
+def _without_repeats(resources: Iterable[FHIRResource]) -> list[FHIRResource]:
+    """Drop each resource that repeats an earlier one exactly, with the same id and content.
 
-    :raises ValueError: if there are several, and they give a different status or notes.
+    Without an id, two indicators could be two flags, so both of them stay.
     """
-    for other in indicators[1:]:
-        if other.get("status") != indicators[0].get("status") or (
-            _extension_notes(other) != _extension_notes(indicators[0])
-        ):
-            raise ValueError("Bundle has NRAF indicators that disagree")
-    return next((i for i in indicators if _flag_detail_refs(i)), next(iter(indicators), None))
+    unique: dict[object, FHIRResource] = {}
+    for position, resource in enumerate(resources):
+        repeatable = resource.get("id") or not _is_indicator(resource)
+        unique.setdefault(
+            json.dumps(resource, sort_keys=True) if repeatable else position, resource
+        )
+    return list(unique.values())
 
 
 def _check_named_parts(indicators: list[FHIRResource], entries: list[FHIRResource]) -> None:
@@ -309,7 +350,7 @@ def _extension_notes(resource: FHIRResource) -> list[Note]:
     """Notes carried on a Flag via the Extension-FlagNotes annotation."""
     notes: list[Note] = []
     for ext in resource.get("extension", []) or []:
-        if ext.get("url") != FLAG_NOTES_URL:
+        if ext.get("url") not in _FLAG_NOTES_URLS:
             continue
         annotation = ext.get("valueAnnotation") or {}
         notes.append({"text": annotation.get("text"), "author": annotation.get("authorString")})
@@ -325,7 +366,7 @@ def _resource_notes(resource: FHIRResource) -> list[Note]:
 
 
 def _convert_adjustment(resource: FHIRResource) -> Adjustment:
-    category = _category_code(resource, ADJUSTMENT_CATEGORY_SYSTEM)
+    category = _category_code(resource, _ADJUSTMENT_SYSTEMS)
     return {
         "id": resource.get("id"),
         "status": resource.get("status"),
@@ -346,10 +387,24 @@ def _convert_condition(resource: FHIRResource) -> SupportingResource:
     }
 
 
+def _is_impairment(resource: FHIRResource) -> bool:
+    """True for an impairment, False for an underlying condition.
+
+    :raises ValueError: if the code systems do not show which one it is.
+    """
+    code = resource.get("code")
+    if _first_coding(code, _IMPAIRMENT_SYSTEMS):
+        return True
+    systems = [str(coding.get("system")).lower() for coding in (code or {}).get("coding") or []]
+    if not _first_coding(code, SNOMED_SYSTEMS) or any("ra-conditioncode" in s for s in systems):
+        raise ValueError("Bundle has a Condition of an unknown kind")
+    return False
+
+
 def _convert_impairment(resource: FHIRResource) -> SupportingResource:
     return {
         "id": resource.get("id"),
-        "code": _code(resource, {CONDITION_CODE_SYSTEM}),
+        "code": _code(resource, _IMPAIRMENT_SYSTEMS),
         "notes": _resource_notes(resource),
         "provenance": _extract_provenance(resource),
     }
@@ -357,7 +412,7 @@ def _convert_impairment(resource: FHIRResource) -> SupportingResource:
 
 def _subject_nhs_number(resource: FHIRResource) -> str | None:
     reference = (resource.get("subject") or {}).get("reference", "")
-    return _strip_reference(reference) or None
+    return _patient_number(reference)
 
 
 def fhir_bundle_to_internal(
@@ -404,7 +459,7 @@ def _convert_bundle(
     bundle: FHIRResource, requested_code: str | None, requested_nhs_number: str | None
 ) -> InternalRecord:
     entries = _read_entries(bundle)
-    resources = [entry["resource"] for entry in entries]
+    resources = _without_repeats(entry["resource"] for entry in entries)
     self_links = [link for link in _links(bundle) if link.get("relation") == "self"]
     if not all(_self_link_covers_nraf(link) for link in self_links):
         raise UnsupportedFlagTypeError(
@@ -412,7 +467,10 @@ def _convert_bundle(
         )
 
     indicators = [resource for resource in resources if _is_indicator(resource)]
-    indicator = _choose_indicator(indicators)
+    if len(indicators) > 1:
+        # The service holds one flag of each type for a patient.
+        raise ValueError("Bundle has more than one NRAF indicator")
+    indicator = next(iter(indicators), None)
     is_search = requested_code is not None or requested_nhs_number is not None
     if bundle.get("type") != "searchset" and (
         # The Bundle that the write converter builds can be read back.
@@ -423,6 +481,10 @@ def _convert_bundle(
         raise UnsupportedFlagTypeError(
             "The Bundle does not show whether the search covered NRAF; it has other flag types"
         )
+
+    if indicator is None and (bundle.get("total") is None or not self_links):
+        # "Not present" is a statement about a patient, so the reply must support it.
+        raise ValueError("Bundle does not show whose flag the search looked for")
 
     _check_patient(resources, self_links, requested_nhs_number)
     nhs_number = _subject_nhs_number(indicator) if indicator else None
@@ -443,7 +505,7 @@ def _convert_bundle(
     for resource in filter(_is_part, resources):
         if resource["resourceType"] == "Flag":
             adjustments.append(_convert_adjustment(resource))
-        elif _first_coding(resource.get("code"), CONDITION_CODE_SYSTEM):
+        elif _is_impairment(resource):
             impairments.append(_convert_impairment(resource))
         else:
             conditions.append(_convert_condition(resource))
@@ -458,7 +520,7 @@ def _convert_bundle(
         raise ValueError("Bundle has parts of an NRAF flag but no indicator")
 
     if indicator is not None:
-        code_coding = _first_coding(indicator.get("code"), PATIENT_FLAG_CATEGORY_SYSTEM)
+        code_coding = _first_coding(indicator.get("code"), _CATEGORY_SYSTEMS)
         flag: FlagSummary = {
             "present": True,
             "flagId": indicator.get("id"),

@@ -54,8 +54,8 @@ def main(argv: list[str] | None = None) -> int:
     )
     parser.add_argument(
         "--code",
-        default=NRAF_CODE,
-        help="Flag category code; only NRAF (Reasonable Adjustment, the default) is supported",
+        help="Flag category code; only NRAF (Reasonable Adjustment, the default) is supported. "
+        "With --from-file, the code that the saved search asked for",
     )
     parser.add_argument(
         "--raw",
@@ -64,9 +64,10 @@ def main(argv: list[str] | None = None) -> int:
     )
     args = parser.parse_args(argv)
 
-    if args.code != NRAF_CODE:
+    if args.code not in (None, NRAF_CODE):
         parser.error(f"--code must be {NRAF_CODE}; this converter cannot read other flag types")
 
+    requested_code = args.code
     if args.from_file:
         try:
             with open(args.from_file, encoding="utf-8") as handle:
@@ -76,10 +77,11 @@ def main(argv: list[str] | None = None) -> int:
         except ValueError:
             return _fail("the file is not valid JSON")
     elif args.nhs_number:
+        requested_code = NRAF_CODE
         client = PatientFlagsClient()
         # Never print the exception: its text embeds the URL and the NHS number.
         try:
-            bundle = client.get_patient_flags(args.nhs_number, code=args.code)
+            bundle = client.get_patient_flags(args.nhs_number, code=NRAF_CODE)
         except requests.HTTPError as exc:
             status = exc.response.status_code if exc.response is not None else "unknown"
             return _fail(f"the service returned HTTP status {status}")
@@ -99,7 +101,7 @@ def main(argv: list[str] | None = None) -> int:
     try:
         internal = _to_json(
             fhir_bundle_to_internal(
-                bundle, requested_code=args.code, requested_nhs_number=args.nhs_number
+                bundle, requested_code=requested_code, requested_nhs_number=args.nhs_number
             )
         )
         raw = _to_json(bundle)

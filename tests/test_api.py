@@ -5,6 +5,7 @@ service's behaviour (validation, happy path, redacted error mapping).
 """
 
 import json
+import re
 from pathlib import Path
 from unittest.mock import MagicMock
 
@@ -197,6 +198,13 @@ def test_access_log_redacts_a_number_however_the_caller_typed_it(sent):
         "944%2F930%2F6753",
         "944%E2%80%93930%E2%80%936753",
         "%39%34%34%39%33%30%36%37%35%33",
+        "944,930,6753",
+        "944:930;6753",
+        "944=930~6753",
+        "(944)[930]{6753",
+        "944.930.675.3",
+        "944\u2013930\u20136753",
+        "944 - . 930 %20%2C 6753",
     ],
 )
 def test_access_log_redacts_a_spaced_number_outside_the_path(number):
@@ -205,7 +213,9 @@ def test_access_log_redacts_a_spaced_number_outside_the_path(number):
     message = f'"GET /other?patient={number} HTTP/1.1" 404'
     record = logging.LogRecord("uvicorn.access", logging.INFO, "", 0, message, None, None)
     api.NhsNumberRedactingFilter().filter(record)
-    assert record.getMessage() == '"GET /other?patient=[REDACTED] HTTP/1.1" 404'
+    assert "[REDACTED]" in record.getMessage()
+    assert not re.search(r"944|930|675", record.getMessage())
+    assert record.getMessage().endswith(' HTTP/1.1" 404')
 
 
 def test_a_character_that_only_looks_like_a_digit_is_a_client_error():
@@ -261,6 +271,8 @@ def _nraf_bundle_with(**indicator_fields) -> dict:
         "text",
         {"resourceType": "Patient"},
         {"resourceType": "Bundle"},
+        {"resourceType": "Bundle", "type": "searchset"},
+        {"resourceType": "Bundle", "type": "searchset", "total": 0, "entry": []},
         {"resourceType": "Bundle", "type": "searchset", "entry": [None]},
         {"resourceType": "Bundle", "type": "searchset", "link": [None]},
         {
@@ -303,6 +315,25 @@ def test_access_log_keeps_the_client_address():
     )
     api.NhsNumberRedactingFilter().filter(record)
     assert record.getMessage() == '192.168.100.200:50000 - "GET /healthz HTTP/1.1" 200'
+
+
+@pytest.mark.parametrize("unit", ["%20", "%3", "%", ".", "1x", "1%20", "1.", " "])
+def test_access_log_filter_takes_time_in_line_with_the_length(unit):
+    import time
+
+    def seconds(size):
+        text = "GET /x/1" + unit * (size // len(unit)) + "x HTTP/1.1"
+        started = time.perf_counter()
+        api._redact(text)
+        return time.perf_counter() - started
+
+    # A pattern that goes back over the text needs minutes for this much.
+    assert seconds(1_000_000) < 5
+
+
+def test_access_log_redacts_a_number_next_to_an_address():
+    text = api._redact('10.0.0.1:50000 - "GET /x?a=10.0.0.1 9449306753&b=[REDACTED]"')
+    assert text == '10.0.0.1:50000 - "GET /x?a=10.0.0.1 [REDACTED]&b=[REDACTED]"'
 
 
 def _empty_reply_about(nhs_number: str) -> dict:

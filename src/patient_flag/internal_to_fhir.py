@@ -19,7 +19,8 @@ authenticated INT/Production environments and the onboarding governance describe
 in docs/governance-and-onboarding.md; validate the generated Bundle against INT
 before relying on it. This module is deliberately not wired to POST anything.
 
-Internal input shape (all but ``nhsNumber`` optional)::
+Internal input shape (all but ``nhsNumber`` optional; a part needs its ``code``,
+and an adjustment its ``categoryCode``)::
 
     {
       "nhsNumber": "9449306753",
@@ -62,6 +63,7 @@ from .codes import (
     PROFILE_PATIENT_FLAG,
 )
 from .models import FHIRResource, FlagSummary, InternalRecord, Note, Provenance
+from .nhs import is_valid_nhs_number
 
 
 def _nraf_category() -> FHIRResource:
@@ -156,18 +158,17 @@ def _with_contained(resource: FHIRResource, provenance: Provenance | None) -> FH
 def _build_adjustment(
     adj: Mapping[str, Any], nhs_number: str, default_prov: Provenance | None
 ) -> FHIRResource:
-    categories: list[FHIRResource] = []
-    if adj.get("categoryCode"):
-        cat: FHIRResource = {"system": ADJUSTMENT_CATEGORY_SYSTEM, "code": adj["categoryCode"]}
-        if adj.get("categoryDisplay"):
-            cat["display"] = adj["categoryDisplay"]
-        categories.append({"coding": [cat]})
-    categories.append(_nraf_category())
+    if not adj.get("categoryCode"):
+        # Without it, nothing marks the Flag as an adjustment.
+        raise ValueError("every adjustment must have a 'categoryCode'")
+    cat: FHIRResource = {"system": ADJUSTMENT_CATEGORY_SYSTEM, "code": adj["categoryCode"]}
+    if adj.get("categoryDisplay"):
+        cat["display"] = adj["categoryDisplay"]
     resource: FHIRResource = {
         "resourceType": "Flag",
         "meta": {"profile": [PROFILE_ADJUSTMENT]},
         "status": adj.get("status") or "active",
-        "category": categories,
+        "category": [{"coding": [cat]}, _nraf_category()],
         "code": _coding(adj.get("code")),
         "subject": {"reference": f"{PDS_PATIENT_BASE}{nhs_number}"},
     }
@@ -205,16 +206,20 @@ def internal_to_fhir_bundle(
         Bundle ``id`` on create (a missing id is rejected with HTTP 400
         ``INVALID_REQUEST_BODY``), so one is always emitted.
     :returns: a FHIR ``transaction`` Bundle.
-    :raises ValueError: if the record has no NHS number, says that the flag is not
-        present, or has a part without a code.
+    :raises ValueError: if the record has no valid NHS number, says anything but
+        ``True`` for ``present``, or has a part without a code or an adjustment
+        without a category.
     """
     nhs_number = internal.get("nhsNumber")
-    if not nhs_number:
-        raise ValueError("internal input must include 'nhsNumber'")
+    if not isinstance(nhs_number, str) or not is_valid_nhs_number(nhs_number):
+        raise ValueError("internal input must include a valid 10-digit 'nhsNumber'")
 
     default_prov = internal.get("provenance")
     flag: FlagSummary = internal.get("flag") or {}
-    if flag.get("present") is False:
+    present = flag.get("present", True)
+    if not isinstance(present, bool):
+        raise ValueError("'present' must be true or false")
+    if not present:
         # The Bundle always holds an NRAF Flag, so it would create one for this patient.
         raise ValueError(
             "the record says that the flag is not 'present', so there is none to write"

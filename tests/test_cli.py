@@ -20,6 +20,27 @@ def test_from_file_converts_and_prints(capsys):
     assert out["flag"]["present"] is True
 
 
+EXAMPLE = Path(__file__).parents[1] / "examples" / "internal_to_fhir" / "output.fhir.json"
+
+
+def test_from_file_reads_the_bundle_that_the_write_converter_builds(capsys):
+    assert cli.main(["--from-file", str(EXAMPLE)]) == 0
+    assert json.loads(capsys.readouterr().out)["flag"]["present"] is True
+
+
+@pytest.mark.parametrize("extra", [["--code", "NRAF"], ["9449306753"]])
+def test_from_file_with_a_search_value_needs_a_search_result(capsys, extra):
+    assert cli.main(["--from-file", str(EXAMPLE), *extra]) == 1
+    assert capsys.readouterr().out == ""
+
+
+def test_from_file_does_not_assume_which_code_was_requested(monkeypatch):
+    convert = MagicMock(return_value={})
+    monkeypatch.setattr(cli, "fhir_bundle_to_internal", convert)
+    cli.main(["--from-file", str(FIXTURE)])
+    assert convert.call_args.kwargs == {"requested_code": None, "requested_nhs_number": None}
+
+
 def test_raw_flag_prints_bundle_and_internal(capsys):
     rc = cli.main(["--from-file", str(FIXTURE), "--raw"])
     assert rc == 0

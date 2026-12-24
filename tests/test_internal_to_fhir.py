@@ -164,7 +164,7 @@ def test_provenance_present_when_supplied(bundle: dict):
 
 def test_no_fabricated_provenance_when_absent():
     bundle = internal_to_fhir_bundle(
-        {"nhsNumber": "9449306753", "adjustments": [{"code": {"code": "x"}}]}
+        {"nhsNumber": "9449306753", "adjustments": [{"categoryCode": "001", "code": {"code": "x"}}]}
     )
     for resource in _resources(bundle):
         # No provenance supplied -> no contained Provenance, no invented author.
@@ -195,7 +195,7 @@ def test_status_carried_onto_indicator_and_adjustment():
         {
             "nhsNumber": "9449306753",
             "flag": {"status": "inactive"},
-            "adjustments": [{"status": "inactive", "code": {"code": "x"}}],
+            "adjustments": [{"status": "inactive", "categoryCode": "001", "code": {"code": "x"}}],
         }
     )
     assert bundle["entry"][0]["resource"]["status"] == "inactive"  # indicator
@@ -217,6 +217,43 @@ def test_record_without_the_flag_is_never_written_as_an_active_flag():
     record = {"nhsNumber": "9449306753", "flag": {"present": False, "status": None}}
     with pytest.raises(ValueError, match="present"):
         internal_to_fhir_bundle(record)
+
+
+@pytest.mark.parametrize("present", [0, 1, None, "false", "true", ""])
+def test_present_must_be_a_boolean(present):
+    record = {"nhsNumber": "9449306753", "flag": {"present": present}}
+    with pytest.raises(ValueError, match="present"):
+        internal_to_fhir_bundle(record)
+
+
+def test_record_that_a_read_gave_can_be_written():
+    record = {"nhsNumber": "9449306753", "flag": {"present": True, "status": "inactive"}}
+    bundle = internal_to_fhir_bundle(record)
+    assert bundle["entry"][0]["resource"]["status"] == "inactive"
+
+
+@pytest.mark.parametrize(
+    "number",
+    [
+        "9449306754",
+        "944 930 6753",
+        "abc",
+        "9449306753/../../Patient/9694201438",
+        "9449306753\n",
+        9449306753,
+    ],
+)
+def test_nhs_number_must_be_valid(number):
+    with pytest.raises(ValueError, match="nhsNumber") as exc:
+        internal_to_fhir_bundle({"nhsNumber": number})
+    assert str(number) not in str(exc.value)
+
+
+@pytest.mark.parametrize("category", [None, ""])
+def test_adjustment_without_a_category_is_refused(category):
+    adjustment = {"categoryCode": category, "code": {"code": "1"}}
+    with pytest.raises(ValueError, match="categoryCode"):
+        internal_to_fhir_bundle({"nhsNumber": "9449306753", "adjustments": [adjustment]})
 
 
 @pytest.mark.parametrize("part", ["adjustments", "impairments", "conditions"])

@@ -46,19 +46,35 @@ logger = logging.getLogger("patient_flag.api")
 # reported as an upstream failure (502) and not as a server error (500).
 _record_adapter = TypeAdapter(InternalRecord)
 
-# Ten or more digits, as typed or as in a URL. They can have separators between them, such as
-# spaces, hyphens, dots, slashes or any escaped character. An IPv4 address does not count.
-_LONG_NUMBER_RE = re.compile(
-    r"(?!\d{1,3}(?:\.\d{1,3}){3}(?![.\d]))"
-    r"(?:\d|%3\d)(?:(?:[\s+\-_./]|%(?!3\d)[0-9A-F]{2})*(?:\d|%3\d)){9,}",
-    re.IGNORECASE,
-)
+# An IPv4 address, with or without a port.
+_OCTET = r"(?:25[0-5]|2[0-4]\d|1?\d?\d)"
+_IPV4_RE = re.compile(rf"((?<![\d.])(?:{_OCTET}\.){{3}}{_OCTET}(?::\d{{1,5}})?(?![\d.]))")
+# Text with no letters in it, where an escaped character such as %2F is not a letter.
+_NO_LETTERS_RE = re.compile(r"(?:%[0-9A-Fa-f]{2}|[\W\d_])+")
+# One escaped character or one digit. %30 to %39 are escaped digits.
+_ESCAPE_OR_DIGIT_RE = re.compile(r"%[0-9A-Fa-f]{2}|\d")
 # Whatever a caller sent as the NHS number, even if it is too short or has letters in it.
 _PATH_NUMBER_RE = re.compile(r"(/patient-flag/)[^\s\"?#]+")
 
 
+def _redact_long_number(match: re.Match[str]) -> str:
+    """Redact from the first digit to the last if there are ten or more."""
+    text = match.group()
+    digits = [
+        found
+        for found in _ESCAPE_OR_DIGIT_RE.finditer(text)
+        if len(found.group()) == 1 or re.fullmatch(r"%3\d", found.group())
+    ]
+    if len(digits) < 10:
+        return text
+    return f"{text[: digits[0].start()]}[REDACTED]{text[digits[-1].end() :]}"
+
+
 def _redact(text: str) -> str:
-    return _PATH_NUMBER_RE.sub(r"\1[REDACTED]", _LONG_NUMBER_RE.sub("[REDACTED]", text))
+    # Each pattern reads the text once, so a long request cannot hold up the service.
+    pieces = _IPV4_RE.split(text)  # every second piece is an address, which stays
+    pieces[::2] = [_NO_LETTERS_RE.sub(_redact_long_number, piece) for piece in pieces[::2]]
+    return _PATH_NUMBER_RE.sub(r"\1[REDACTED]", "".join(pieces))
 
 
 def _environment_label(base_url: str) -> str:

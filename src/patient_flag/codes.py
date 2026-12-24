@@ -17,6 +17,13 @@ PATIENT_FLAG_CATEGORY_SYSTEM = "https://fhir.nhs.uk/England/CodeSystem/PatientFl
 ADJUSTMENT_CATEGORY_SYSTEM = "https://fhir.nhs.uk/England/CodeSystem/RA-AdjustmentCategory"
 CONDITION_CODE_SYSTEM = "https://fhir.nhs.uk/England/CodeSystem/RA-ConditionCode"
 
+
+def both_schemes(uri: str) -> frozenset[str]:
+    """Return the http and https forms of an address, which mean the same thing on read."""
+    rest = uri.split("://", 1)[1]
+    return frozenset({f"http://{rest}", f"https://{rest}"})
+
+
 # Standard HL7 systems.
 DATA_OPERATION_SYSTEM = "http://terminology.hl7.org/CodeSystem/v3-DataOperation"
 CONDITION_CLINICAL_SYSTEM = "http://terminology.hl7.org/CodeSystem/condition-clinical"
