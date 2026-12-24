@@ -227,7 +227,7 @@ For a complete read output, see [`output.internal.json`](../examples/fhir_to_int
 1. **Validate the input.** Anything other than a complete `Bundle` raises `ValueError`. A `requested_code` other than `NRAF` always raises `UnsupportedFlagTypeError`.
 2. **Find the indicator** with `_is_indicator`, and take the NHS number from its `subject` reference. A Bundle [about another flag type](#why-the-converter-skips-fgm-and-cp-is-resources) raises `UnsupportedFlagTypeError`, which is a kind of `ValueError`.
 3. **Check the patient.** If the `self` link, a resource or `requested_nhs_number` names a different patient, raise `PatientMismatchError`, which is also a kind of `ValueError`.
-4. **Skip** the indicator itself, and any entry that belongs to another flag (see below).
+4. **Skip** the indicator itself, and any entry that belongs to another flag (see below). If the search was for `NRAF`, raise `ValueError` for such an entry instead.
 5. **Classify each remaining entry** with the table below. If the lists then hold anything but there is no NRAF indicator, raise `ValueError`.
 6. **Build the flag summary.** With no NRAF indicator, `present` is `false`, `notes` is empty and the other fields are `null`.
 
@@ -253,9 +253,11 @@ An unfiltered `GET /PatientFlag` (without `code`) can return several flag types 
 
 `_belongs_to_other_flag` returns `true` when the `PatientFlagCategory` coding on a resource is **anything other than `NRAF`**. It looks in `code` first, and then in `category`. An FGM or CP-IS resource can never appear as a reasonable adjustment, and neither can a category that NHS England adds later.
 
+**In a search for `NRAF`, the converter refuses a resource of another category instead of skipping it.** The API returns only NRAF resources for that search, so another category, such as `RAF`, points to a damaged resource. Skipping it could hide an adjustment. The search was for `NRAF` if `requested_code` or the `self` link says so.
+
 | Bundle | Result |
 |---|---|
-| NRAF and other flags | The NRAF indicator, plus any adjustments, impairments and conditions in the Bundle that belong to it. The converter drops everything else |
+| NRAF and other flags, from an unfiltered search | The NRAF indicator, plus any adjustments, impairments and conditions in the Bundle that belong to it. The converter drops everything else |
 | No NRAF indicator, from an unfiltered search or one with `code=NRAF` | `flag.present` is `false`, `nhsNumber` is `null` and the lists are empty. This tells downstream systems that no reasonable adjustment is on record. The Bundle must have a `total`, and a `self` link that names the patient |
 | NRAF parts but no NRAF indicator | `ValueError`. The Bundle is **inconsistent**: the patient has reasonable-adjustment data, so "not present" would be wrong |
 | Any Bundle from a search with another `code`, such as `FGM` | `UnsupportedFlagTypeError`, even when the Bundle is empty. The search did not ask about NRAF, so "not present" could be wrong |
@@ -277,6 +279,8 @@ A Bundle that the converter cannot read raises `ValueError`, and never reads as 
 - no NRAF indicator, and no `total` or no `self` link, because nothing then shows that the patient has no flag
 - a part that the indicator's `flag-detail` names but the Bundle leaves out, except in an unfiltered read
 - an entry that is empty, or has no usable `resourceType`
+- a resource of another flag category in a search for `NRAF`
+- a flag category that is `NRAF` except for case or spaces, such as `nraf`, in any search
 - a `Flag` that is not an adjustment and does not belong to another flag, because it could be a damaged part
 - an adjustment, impairment or condition without a `code`
 - a `Condition` whose code system resembles `RA-ConditionCode` but is not the same, because it could be an impairment

@@ -45,6 +45,7 @@ from .codes import (
     SNOMED_SYSTEMS,
     both_schemes,
     resembles_impairment_system,
+    resembles_nraf,
 )
 from .models import (
     Adjustment,
@@ -186,9 +187,16 @@ def _belongs_to_other_flag(resource: FHIRResource) -> bool:
     Used to skip FGM/CP-IS resources that appear alongside NRAF in an unfiltered
     ``GET /PatientFlag`` response. The ``code`` of an indicator decides, and then
     the ``category``.
+
+    :raises ValueError: if the code only resembles NRAF, because the resource could
+        belong to that flag.
     """
     types = _flag_types([resource.get("code")]) or _flag_types(resource.get("category") or [])
-    return bool(types) and NRAF_CODE not in types
+    if not types or NRAF_CODE in types:
+        return False
+    if any(resembles_nraf(code) for code in types):
+        raise ValueError("Bundle has a resource with a damaged flag category")
+    return True
 
 
 def _flag_detail_refs(flag: FHIRResource) -> dict[str, str | None]:
@@ -490,6 +498,11 @@ def _convert_bundle(
 
     _check_patient(resources, self_links, requested_nhs_number)
     nhs_number = _subject_nhs_number(indicator) if indicator else None
+
+    # A search for NRAF returns nothing else, so another category is a damaged one.
+    nraf_only = requested_code is not None or any("code" in _query(link) for link in self_links)
+    if nraf_only and any(map(_belongs_to_other_flag, resources)):
+        raise ValueError("A search for NRAF returned a resource of another flag type")
 
     # Without a code, the service returns indicators only, so parts can be missing.
     unfiltered = requested_code is None and any("code" not in _query(link) for link in self_links)

@@ -50,3 +50,8 @@ PDS_PATIENT_BASE = "https://api.service.nhs.uk/personal-demographics/FHIR/R4/Pat
 # Patient Flag category code. NRAF = Reasonable Adjustment, the only category this
 # converter reads or writes.
 NRAF_CODE = "NRAF"
+
+
+def resembles_nraf(code: object) -> bool:
+    """True if a flag category code is ``NRAF`` apart from case and spaces."""
+    return "".join(str(code).split()).upper() == NRAF_CODE
