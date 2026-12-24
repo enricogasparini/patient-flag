@@ -5,7 +5,7 @@ audience: Developers building against the NHS Patient Flags Service, to look up 
 
 # Patient Flags Service - FHIR API: API reference
 
-This page covers the NHS England **Patient Flags Service - FHIR API** (FHIR R4, based on UK Core, the UK's shared FHIR profiles). It comes from the [OpenAPI specification](../reference/patient-flags-api-oas.json) (OAS) in this repository, version `4.1.43`, titled "Patient flags API". Where the proof of concept (POC) in this repository does less than production needs, the text says so.
+This page covers the NHS England **Patient Flags Service - FHIR API** (FHIR R4, based on UK Core, the UK's shared FHIR profiles). It comes from the [OpenAPI specification](../reference/patient-flags-api-oas.json) (OAS) in this repository, version `4.2.11`, titled "Patient flags API". Where the proof of concept (POC) in this repository does less than production needs, the text says so.
 
 Facts marked "seen live" come from calls to the open sandbox on 23 December 2026, and NHS England can change that behaviour. For the route to production, see [Governance and onboarding](governance-and-onboarding.md). To use the converter, see the [README](../README.md).
 
@@ -32,6 +32,7 @@ Facts marked "seen live" come from calls to the open sandbox on 23 December 2026
 | Older API | This API supersedes the **retired** STU3 "Reasonable Adjustment Flag - FHIR API", so do not target the old one. The legacy `developer.nhs.uk` / `fhir.nhs.uk` servers went out of service on 2 March 2026 |
 | Maturity | The OAS marks the API as **Internal** and **Beta**, and says "we do not expect further breaking changes" |
 | FHIR conformance | RESTful FHIR R4, with one documented exception. `/PatientFlag` is not a valid FHIR R4 resource type, so the API is not fully compliant |
+| Change events | The OAS describes events on the Multicast Notification Service (MNS), which tell a subscriber that a patient's flags have changed. An event holds the NHS number only, so the subscriber then calls `GET /PatientFlag`. Nothing in this repository uses them |
 | This repository | The package [client](../src/patient_flag/client.py) covers `GET /PatientFlag` only. The [live tests](../tests/test_sandbox_live.py) also call `POST /PatientFlag` on the sandbox. Nothing here calls the other operations, which this page documents from the OAS |
 
 ## Environments and base URLs
@@ -109,7 +110,7 @@ Every operation declares a common set of context headers. For user-restricted ac
 
 ## Operations
 
-The API has nine operations across seven paths.
+The API has 11 operations across eight paths.
 
 | Method and path | operationId | Summary (OAS) | Success | Errors |
 |---|---|---|---|---|
@@ -122,6 +123,10 @@ The API has nine operations across seven paths.
 | `DELETE /Condition/{ResourceID}` | `deleteConditionResource` | Delete a Condition-type supporting resource | 204 | 400 |
 | `GET /ReferenceData` | `getReferenceData` | Get reference data | 200 | None declared |
 | `POST /BulkUpload` | `bulkUpload` | Bulk upload patient flags | 201, 207 | 400 |
+| `GET /Encounter` | `getUnscheduledCareEvent` | Get unscheduled care events | 201 | 400 |
+| `POST /Encounter` | `postUnscheduledCareEvent` | Create an unscheduled care event | 201 | 400, 409 |
+
+The two `/Encounter` operations record that someone opened a child's `CP-IS` care plan in unscheduled care. The OAS calls them pre-release, not yet available in Production, and open to change without notice. They have nothing to do with an RA Flag.
 
 ### GET /PatientFlag
 
@@ -162,7 +167,7 @@ The OAS example response, shortened:
   "total": 4,
   "link": [{ "relation": "self", "url": ".../PatientFlag?code=NRAF&patient=9449306753" }],
   "entry": [
-    { "resource": { "resourceType": "Condition", "category": [{"coding":[{"code":"NRAF"}]}], "code": {"coding":[{"system":"https://fhir.nhs.uk/England/CodeSystem/RA-ConditionCode","code":"7","display":"Mental health"}]} } },
+    { "resource": { "resourceType": "Condition", "category": [{"coding":[{"code":"NRAF"}]}], "code": {"coding":[{"system":"https://snomed.info/sct","code":"2395124124","display":"Some snomed condition"}]} } },
     { "resource": { "resourceType": "Flag", "status": "active", "code": {"coding":[{"system":"https://snomed.info/sct"}]} } }
   ]
 }
@@ -335,7 +340,7 @@ The POC client calls `response.raise_for_status()` before it returns the parsed 
 - **You cannot update an individual supporting resource.** To change an adjustment, impairment or underlying condition, **delete it and create it again**. The API has no `PUT` or `PATCH`.
 - **Deleting a flag also deletes** all its supporting resources.
 - **Every delete needs a removal reason** in the `reason` query parameter.
-- **The OAS recommends three retries** for a transient error. The POC client makes one attempt, so pass in a `requests.Session` with retries if you need them.
+- **The OAS recommends at least three retries** for a transient error. The POC client makes one attempt, so pass in a `requests.Session` with retries if you need them.
 
 ## Sandbox: what it can and cannot prove
 
@@ -368,5 +373,5 @@ These NHS England test numbers return data in the sandbox (seen live). Other val
 | Auth | None, on the open sandbox | OAuth 2.0: CIS2 user-restricted (recommended) or signed-JWT application-restricted. See [authentication](governance-and-onboarding.md#authentication-and-authorisation) |
 | Identity headers | Placeholder `UserContext`, including `x-user-role` and `x-org-code` | The OAS header set from the CIS2 session, plus a bearer token |
 | Categories converted | `NRAF` only. The converter skips `FGM` and `CP-IS` resources, and refuses a [Bundle about another flag type](data-model.md#why-the-converter-skips-fgm-and-cp-is-resources) | All categories in scope for the use case |
-| Retries | None | No fixed requirement, but the OAS recommends three retries before you fail the transaction |
+| Retries | None | No fixed requirement, but the OAS recommends at least three retries before you fail the transaction |
 | Onboarding | None for the open sandbox | All the [governance gates](governance-and-onboarding.md#governance-gates-before-production-checklist) |

@@ -22,7 +22,18 @@ A Reasonable Adjustment (RA) Flag integration needs **non-code** work to move fr
 
 ## The DAPB4019 mandate
 
-**All NHS and publicly funded health and social care providers in England must record, share and read the flag, and comply fully by 30 September 2026.** If you supply the software, your customers depend on you to make that possible.
+**All NHS and publicly funded health and social care providers in England must record, share and read the flag.** If you supply the software, your customers depend on you to make that possible.
+
+**The date for full conformance is not settled.** NHS England says that "the conformance timeline for health and social care organisations is currently under review", and asks organisations to keep working through its action checklist in the meantime. Its pages gave these dates on 24 December 2026:
+
+| NHS England page | Full conformance date | Says the timeline is under review |
+|---|---|---|
+| [Information Standards Notice](https://standards.nhs.uk/information-standards-notice/reasonable-adjustment-digital-flag) | 30 September 2026 | No |
+| [Action checklist](https://www.england.nhs.uk/long-read/the-reasonable-adjustment-digital-flag-action-checklist-what-you-need-to-do-to-achieve-compliance/), updated 2 February 2026 | 30 September 2026 | No |
+| [DAPB4019 page](https://digital.nhs.uk/data-and-information/information-standards/governance/latest-activity/standards-and-collections/dapb4019-reasonable-adjustment-digital-flag), edited 19 November 2026 | 31 March 2027 | Yes |
+| [Standards directory](https://standards.nhs.uk/published-standards/reasonable-adjustment-digital-flag), updated 27 November 2026 | None | Yes |
+
+Check these pages before you plan against a date. NHS England says that it will give more information when it has confirmed the revised timeline.
 
 NHS England published the **DAPB4019 Information Standards Notice (ISN)** in **December 2025**, under **section 250 of the Health and Social Care Act 2012**. It is what makes the **Reasonable Adjustment Digital Flag (RADF)** **mandatory**.
 
@@ -41,10 +52,10 @@ The mandate binds **providers**, but in practice their compliance depends on the
 
 | Party | Obligation under or driven by DAPB4019 |
 |-------|----------------------------------------|
-| **Provider** (NHS or publicly funded health and social care organisation in England) | Must record, share and read the RADF by **30 September 2026**. Must hold an end-user clinical safety case of its own (**DCB0160**, clinical safety standard for users). Must meet the information-governance prerequisites for live access, which are an ODS code (Organisation Data Service identifier) and a current-year DSPT (Data Security and Protection Toolkit) |
+| **Provider** (NHS or publicly funded health and social care organisation in England) | Must record, share and read the RADF. The [conformance date](#the-dapb4019-mandate) is under review. Must hold an end-user clinical safety case of its own (**DCB0160**, clinical safety standard for users). Must meet the information-governance prerequisites for live access, which are an ODS code (Organisation Data Service identifier) and a current-year DSPT (Data Security and Protection Toolkit) |
 | **Software supplier (manufacturer)** | Must build a conformant integration and complete **manufacturer-side** governance and onboarding so that the provider can use it. That means **DCB0129** (clinical safety standard for manufacturers), technical conformance, the Connection Agreement and penetration testing |
 
-**If the supplier has not onboarded by the deadline**, the provider must use the **NCRS web portal directly** to meet the obligation. The portal is the manual fallback, because the mandate applies to the provider whether or not its supplier is ready.
+**If the supplier has not onboarded by the conformance date**, the provider must use the **NCRS web portal directly** to meet the obligation. The portal is the manual fallback, because the mandate applies to the provider whether or not its supplier is ready.
 
 ## Authentication and authorisation
 
@@ -118,7 +129,7 @@ It also **stores no writes**, although it does check them. The API reference set
 
 | Source | Publisher or location |
 |--------|-----------------------|
-| **DAPB4019 Information Standards Notice** | NHS England |
+| **DAPB4019 Information Standards Notice** | [NHS England](https://standards.nhs.uk/information-standards-notice/reasonable-adjustment-digital-flag) |
 | **Patient Flags Service - FHIR API** | NHS England Digital |
 | **Patient Flags API OpenAPI specification** | [`patient-flags-api-oas.json`](../reference/patient-flags-api-oas.json) in this repository |
 | **Digital Onboarding Service** | NHS England, for onboarding, the calling-system attribute and the risk-log template |

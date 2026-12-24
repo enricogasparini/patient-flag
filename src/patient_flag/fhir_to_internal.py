@@ -10,7 +10,8 @@ up of several resource types:
 * An *Adjustment* is itself a ``Flag`` resource carrying an
   ``RA-AdjustmentCategory`` category plus a SNOMED code (and may carry its own
   ``Extension-FlagNotes``).
-* A *Condition* is a ``Condition`` resource with a SNOMED code.
+* An underlying *Condition* is a ``Condition`` resource, normally with a SNOMED code. The
+  API does not check that code, so any other code system is accepted too.
 * An *Impairment* is a ``Condition`` resource coded against ``RA-ConditionCode``.
 
 Conditions/impairments may carry free-text ``note[]`` entries. Every resource
@@ -516,8 +517,8 @@ def _convert_bundle(
     ):
         raise ValueError("Bundle has a part without a code")
 
-    # Exact repeats are gone by now. The specification's example gives one placeholder id
-    # to parts of different kinds, so the check covers one kind at a time.
+    # Exact repeats are gone by now. The example in version 4.1.43 of the specification gives
+    # one placeholder id to parts of different kinds, so the check covers one kind at a time.
     for parts in (adjustments, impairments, conditions):
         ids = [part["id"] for part in parts if part["id"]]
         if len(ids) != len(set(ids)):
