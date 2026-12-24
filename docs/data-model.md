@@ -228,7 +228,7 @@ For a complete read output, see [`output.internal.json`](../examples/fhir_to_int
 2. **Find the indicator** with `_find_indicator_flag`, and take the NHS number from its `subject` reference. With no indicator, a Bundle [about another flag type](#why-the-converter-skips-fgm-and-cp-is-resources) raises `UnsupportedFlagTypeError`, which is a kind of `ValueError`.
 3. **Skip** the indicator itself, and any entry that belongs to another flag (see below).
 4. **Fill a missing NHS number** from the first remaining resource that has a `subject`.
-5. **Classify each remaining entry** with the table below.
+5. **Classify each remaining entry** with the table below. If the lists then hold anything but there is no NRAF indicator, raise `ValueError`.
 6. **Build the flag summary.** With no NRAF indicator, `present` is `false`, `notes` is empty and the other fields are `null`.
 
 | Resource | Condition | Result |
@@ -252,8 +252,8 @@ An unfiltered `GET /PatientFlag` (without `code`) can return several flag types 
 | Bundle | Result |
 |---|---|
 | NRAF and other flags | The NRAF indicator, plus any adjustments, impairments and conditions in the Bundle that belong to it. The converter drops everything else |
-| No NRAF indicator, from an unfiltered search or one with `code=NRAF` | `flag.present` is `false`, `nhsNumber` is `null` if no NRAF resource has one, and the lists hold any NRAF parts. With empty lists, this tells downstream systems that no reasonable adjustment is on record. It is not an error |
-| NRAF parts but no NRAF indicator | The same output, with the parts in the lists. The Bundle is **inconsistent**, so do not read `flag.present: false` as "no reasonable adjustment" |
+| No NRAF indicator, from an unfiltered search or one with `code=NRAF` | `flag.present` is `false`, `nhsNumber` is normally `null` and the lists are empty. This tells downstream systems that no reasonable adjustment is on record. It is not an error |
+| NRAF parts but no NRAF indicator | `ValueError`. The Bundle is **inconsistent**: the patient has reasonable-adjustment data, so "not present" would be wrong |
 | No NRAF indicator, from a search with another `code`, such as `FGM` | `UnsupportedFlagTypeError`, even when the Bundle is empty. The search did not ask about NRAF, so "not present" could be wrong |
 | No NRAF indicator or `self` link | `UnsupportedFlagTypeError` if the Bundle has resources for another flag, because nothing shows what the search covered. Otherwise `flag.present` is `false`, so check where the Bundle came from |
 
@@ -269,6 +269,7 @@ A Bundle that the converter cannot read raises `ValueError`, and never reads as 
 - a `total` larger than the number of entries, or a `next` link, because the missing part could hold the flag
 - an entry that is empty, or has no usable `resourceType`
 - a `Flag` that is not an adjustment and does not belong to another flag, because it could be a damaged indicator
+- an adjustment, impairment or condition that does not belong to another flag, because the patient then has reasonable-adjustment data
 
 ## Write: the create-payload shape
 
