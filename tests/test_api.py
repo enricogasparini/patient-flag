@@ -153,6 +153,46 @@ def test_access_log_filter_redacts_nhs_number_in_tuple_args():
     assert "[REDACTED]" in record.getMessage()
 
 
+@pytest.mark.parametrize(
+    "sent",
+    [
+        "944%20930%206753",
+        "944-930-6753",
+        "944%C2%A0930%C2%A06753",
+        "94493067530",
+        "944930675",
+        "944930675a",
+        "944/930/6753",
+        "NHS9449306753",
+    ],
+)
+def test_access_log_redacts_a_number_however_the_caller_typed_it(sent):
+    import logging
+
+    # The arguments that uvicorn passes: client, method, path, HTTP version, status.
+    args = ("127.0.0.1:50000", "GET", f"/patient-flag/{sent}?code=NRAF", "1.1", 400)
+    record = logging.LogRecord(
+        "uvicorn.access", logging.INFO, "", 0, '%s - "%s %s HTTP/%s" %d', args, None
+    )
+    api.NhsNumberRedactingFilter().filter(record)
+    expected = '127.0.0.1:50000 - "GET /patient-flag/[REDACTED]?code=NRAF HTTP/1.1" 400'
+    assert record.getMessage() == expected
+
+
+@pytest.mark.parametrize("number", ["944 930 6753", "944-930-6753", "944+930+6753"])
+def test_access_log_redacts_a_spaced_number_outside_the_path(number):
+    import logging
+
+    message = f'"GET /other?patient={number} HTTP/1.1" 404'
+    record = logging.LogRecord("uvicorn.access", logging.INFO, "", 0, message, None, None)
+    api.NhsNumberRedactingFilter().filter(record)
+    assert record.getMessage() == '"GET /other?patient=[REDACTED] HTTP/1.1" 404'
+
+
+def test_a_character_that_only_looks_like_a_digit_is_a_client_error():
+    assert client.get("/patient-flag/944930675²").status_code == 422
+
+
 @pytest.mark.parametrize("code", ["FGM", "CP-IS"])
 def test_refuses_flag_types_the_converter_cannot_read(monkeypatch, code):
     # The converter only reads NRAF, so answering for another flag type would always

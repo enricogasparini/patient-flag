@@ -42,7 +42,14 @@ logger = logging.getLogger("patient_flag.api")
 # reported as an upstream failure (502) and not as a server error (500).
 _record_adapter = TypeAdapter(InternalRecord)
 
-_NHS_NUMBER_RE = re.compile(r"\b\d{10}\b")
+# Ten or more digits, which can have spaces or hyphens between them, as typed or as in a URL.
+_LONG_NUMBER_RE = re.compile(r"\d(?:(?:[\s+-]|%20|%2D|%C2%A0)*\d){9,}", re.IGNORECASE)
+# Whatever a caller sent as the NHS number, even if it is too short or has letters in it.
+_PATH_NUMBER_RE = re.compile(r"(/patient-flag/)[^\s\"?#]+")
+
+
+def _redact(text: str) -> str:
+    return _PATH_NUMBER_RE.sub(r"\1[REDACTED]", _LONG_NUMBER_RE.sub("[REDACTED]", text))
 
 
 def _environment_label(base_url: str) -> str:
@@ -56,21 +63,17 @@ def _environment_label(base_url: str) -> str:
 
 
 class NhsNumberRedactingFilter(logging.Filter):
-    """Redact 10-digit NHS numbers from log records (e.g. uvicorn access logs)."""
+    """Redact NHS numbers, valid or mistyped, from log records (e.g. uvicorn access logs)."""
 
     def filter(self, record: logging.LogRecord) -> bool:
         if isinstance(record.args, tuple):
-            record.args = tuple(
-                _NHS_NUMBER_RE.sub("[REDACTED]", a) if isinstance(a, str) else a
-                for a in record.args
-            )
+            record.args = tuple(_redact(a) if isinstance(a, str) else a for a in record.args)
         elif isinstance(record.args, dict):
             record.args = {
-                k: _NHS_NUMBER_RE.sub("[REDACTED]", v) if isinstance(v, str) else v
-                for k, v in record.args.items()
+                k: _redact(v) if isinstance(v, str) else v for k, v in record.args.items()
             }
         if isinstance(record.msg, str):
-            record.msg = _NHS_NUMBER_RE.sub("[REDACTED]", record.msg)
+            record.msg = _redact(record.msg)
         return True
 
 
