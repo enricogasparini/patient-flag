@@ -469,13 +469,22 @@ def test_damaged_indicator_never_reads_as_not_present(bundle, damage):
         fhir_bundle_to_internal(bundle)
 
 
-def test_adjustment_without_an_indicator_is_unchanged():
-    # Inconsistent data: the part is returned, but the flag reads as not present.
-    url = "https://x.test/PatientFlag?patient=9449306753"
-    adjustment = _flag(SNOMED_SYSTEM, "111", categories=[_adj_cat(), _nraf_cat()])
-    out = fhir_bundle_to_internal(_searchset([adjustment], url))
-    assert out["flag"]["present"] is False
-    assert len(out["adjustments"]) == 1
+@pytest.mark.parametrize("query", ["patient=9449306753", "code=NRAF&patient=9449306753"])
+@pytest.mark.parametrize(
+    "part",
+    [
+        _flag(SNOMED_SYSTEM, "111", categories=[_adj_cat(), _nraf_cat()]),
+        _condition(CONDITION_CODE_SYSTEM, "001"),
+        _condition(SNOMED_SYSTEM, "222"),
+    ],
+    ids=["adjustment", "impairment", "condition"],
+)
+def test_part_without_an_indicator_is_refused(part, query):
+    # The patient has reasonable-adjustment data, so "not present" would be wrong.
+    with pytest.raises(ValueError) as exc:
+        fhir_bundle_to_internal(_searchset([part], f"https://x.test/PatientFlag?{query}"))
+    assert not isinstance(exc.value, UnsupportedFlagTypeError)
+    assert "9449306753" not in str(exc.value)
 
 
 _UNFILTERED = "https://x.test/PatientFlag?patient=9449306753"

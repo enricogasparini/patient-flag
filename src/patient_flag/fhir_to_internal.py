@@ -354,6 +354,10 @@ def _convert_bundle(bundle: FHIRResource) -> InternalRecord:
             else:
                 conditions.append(_convert_condition(resource))
 
+    if indicator is None and (adjustments or impairments or conditions):
+        # The patient has flag data, so "not present" would be wrong.
+        raise ValueError("Bundle has parts of an NRAF flag but no indicator")
+
     if indicator is not None:
         code_coding = _first_coding(indicator.get("code"), PATIENT_FLAG_CATEGORY_SYSTEM)
         flag: FlagSummary = {
