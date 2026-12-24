@@ -6,7 +6,6 @@ audience: Developers and architects integrating with the NHS Patient Flags Servi
 # NHS Patient Flags: Reasonable Adjustment Flag (NRAF) FHIR R4 and internal JSON converter (POC)
 
 [![CI](https://github.com/enricogasparini/patient-flag/actions/workflows/ci.yml/badge.svg)](https://github.com/enricogasparini/patient-flag/actions/workflows/ci.yml)
-[![Coverage](.github/badges/coverage.svg)](https://github.com/enricogasparini/patient-flag/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 [![Python](https://img.shields.io/badge/python-3.10%20%7C%203.11%20%7C%203.12-blue)](pyproject.toml)
 [![Ruff](https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/astral-sh/ruff/main/assets/badge/v2.json)](https://github.com/astral-sh/ruff)
@@ -18,7 +17,7 @@ With the converter, a health or care system can read RA Flags from the National 
 
 The FHIR side is the NHS England **Patient Flags Service - FHIR API** (FHIR R4, based on UK Core, the UK's shared FHIR profiles).
 
-Under the **DAPB4019** standard, recording, sharing and reading the flag is **mandatory** for all NHS and publicly funded health and social care providers in England. The deadline for full compliance is **30 September 2026**. See [the mandate](docs/governance-and-onboarding.md#the-dapb4019-mandate).
+Under the **DAPB4019** standard, recording, sharing and reading the flag is **mandatory** for all NHS and publicly funded health and social care providers in England. NHS England says that the timeline for full conformance is under review, and its pages give more than one date. See [the mandate](docs/governance-and-onboarding.md#the-dapb4019-mandate).
 
 > **Status: proof of concept (POC).** Its purpose is to prove the integration end to end.
 >
@@ -238,7 +237,7 @@ The default suite is **fully offline and safe for CI**. It mocks the sandbox cal
 | Suite | Covers |
 |-------|--------|
 | `test_fhir_to_internal.py` | FHIR to internal, against the captured sandbox Bundle and edge cases |
-| `test_oas_example.py` | FHIR to internal, against the official OAS example |
+| `test_oas_example.py` | FHIR to internal, against an older OAS example and every read example in the current OAS |
 | `test_internal_to_fhir.py` | Shape of the FHIR transaction Bundle |
 | `test_round_trip.py` | A record keeps its content after both conversions |
 | `test_client.py` | Request shape, NHS context headers, the placeholder identity guard and redirects |

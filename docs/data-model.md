@@ -44,7 +44,7 @@ Resource type alone cannot tell the parts apart, because the indicator and the a
 
 ## Structural identification
 
-The converter identifies each part by resource type, code system and category, and never by position or id. This works for both the [live sandbox response](../tests/fixtures/nraf_bundle.json) and the [OAS example](../tests/fixtures/oas_nraf_example.json), which order their entries differently.
+The converter identifies each part by resource type, code system and category, and never by position or id. This works for both the [live sandbox response](../tests/fixtures/nraf_bundle.json) and an [OAS example](../tests/fixtures/oas_nraf_example.json) from version 4.1.43, which order their entries differently.
 
 | Part | Resource type | Distinguishing signal | Read helper |
 |---|---|---|---|

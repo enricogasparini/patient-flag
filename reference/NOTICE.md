@@ -11,9 +11,13 @@ This file is the **OpenAPI specification for the NHS England Patient Flags
 Service - FHIR API** ("Patient flags API"). It is published by **NHS England**
 on the NHS England developer platform (<https://digital.nhs.uk/developer>).
 
-It is included in this repository **unmodified**, purely as a development
-reference: the converter and its documentation are derived from, and validated
-against, this specification.
+This copy is version `4.2.11`, downloaded on 24 December 2026 from
+<https://digital.nhs.uk/restapi/oas/patient-flags-api>. The content is
+**unchanged**. Only the layout differs: the file is indented, and leaves out the
+empty (`null`) fields that the download adds outside the examples.
+
+It is here purely as a development reference. The converter and its documentation
+are derived from, and validated against, this specification.
 
 - **Copyright and ownership** of the specification remain with **NHS England**.
 - This artefact is **not** covered by the MIT licence in [`../LICENSE`](../LICENSE),
